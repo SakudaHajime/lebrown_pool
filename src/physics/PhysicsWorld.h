@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <vector>
 
@@ -26,14 +26,33 @@ struct BallBody {
     bool active = true;    // 是否仍在台面上
 };
 
-// 单次碰撞事件：供音频/特效按强度取音色与音量。
-struct CollisionEvent {
-    enum class Kind { BallBall, Cushion, Pocket };
-    Kind kind = Kind::BallBall;
-    int a = -1;           // 球的世界索引
-    int b = -1;           // 另一颗球（仅 BallBall）
-    float impact = 0.0f;  // 法向相对速度 (m/s)
-    glm::vec2 pos{0.0f};  // 接触点 / 落袋位置（台面坐标）
+// 一次物理结果事件（Outcome 事件流）：碰撞 / 碰库 / 牙口 / 越线 / 进袋，
+// 统一带时间戳（本杆内相对时间）与强度，供音效、回放、统计、调试共用一套记录。
+struct OutcomeEvent {
+    enum class Type : unsigned char {
+        BallBall,     // 球-球碰撞
+        Cushion,      // 球-库边
+        Jaw,          // 球-牙口（袋角圆弧）
+        LineCross,    // 球越过开球线
+        PocketEnter,  // 球进入袋喉（尚未落袋）
+        Potted,       // 落袋
+    };
+    Type type = Type::BallBall;
+    int shotNo = 0;          // 第几杆（1 = 开球，0 = 未出杆）
+    double t = 0.0;          // 本杆内累计仿真时间（秒）
+    int substep = 0;         // 本杆内子步序号
+    int a = -1;              // 球的世界索引
+    int b = -1;              // 另一颗球（仅 BallBall）
+    int pocket = -1;         // 袋口序号（Potted / PocketEnter / Jaw）
+    int jaw = -1;            // 牙口序号（Jaw）
+    glm::vec2 pos{0.0f};     // 接触点 / 落袋位置（台面坐标）
+    glm::vec2 normal{0.0f};  // 接触法线（指向球 a 的反弹侧）
+    float impact = 0.0f;     // 法向相对速度 (m/s)
+    float tangent = 0.0f;    // 切向相对速度 (m/s)
+    float jn = 0.0f;         // 法向冲量（单位质量，m/s）
+    float jt = 0.0f;         // 切向冲量（单位质量，m/s）
+    float energyIn = 0.0f;   // 碰撞前相对动能（J，按默认球质量估算）
+    unsigned int flags = 0;  // 位标记：预留（库/牙类型、甩球标记等）
 };
 
 // 外部参考台布摩擦折线：x = 速度 (m/s)，y = 摩擦系数；分段线性插值。
@@ -70,6 +89,9 @@ struct PhysicsParams {
     float bevelSoftCatch = 0.90f;
     // 落袋判据：球心越过台面边界（离开台面平面）才算落袋；球心仍在台面内时
     // 即使压在袋口悬空区也有台呢支撑，不会掉袋（与主流台球物理做法一致）。
+    // 第二判据（交叉校验兜底）：球已越过袋口支撑线（袋喉内）且进入"袋心 + 半径"圆时，
+    // 即使台面矩形判据因数值原因未触发，也判落袋；0 = 关闭。
+    float pocketCrossScale = 1.0f;
     float ballRestitution = 0.95f;     // 球-球恢复系数
     float cushionRestitution = 0.75f;  // 球-库恢复系数（兜底，实际用 cushionRestCurve）
     float stopSpeed = 0.010f;          // 停止速度阈值 (m/s)
@@ -170,8 +192,8 @@ public:
 
     const std::vector<BallBody>& balls() const { return mBalls; }
     const ShotLog& shotLog() const { return mLog; }
-    // 本帧产生的碰撞事件；由调用方读取后 clearEvents()。
-    const std::vector<CollisionEvent>& events() const { return mEvents; }
+    // 本帧产生的物理结果事件（Outcome 事件流）；由调用方读取后 clearEvents()。
+    const std::vector<OutcomeEvent>& events() const { return mEvents; }
     void clearEvents() { mEvents.clear(); }
     PhysicsParams& params() { return mParams; }
     const PhysicsParams& params() const { return mParams; }
@@ -186,12 +208,15 @@ private:
     bool capturePockets();
     // 球-库/球-牙共用的冲量求解：法向用恢复折线，切向含侧塞与摩擦钳制。
     // jaw=true 时使用牙口参数（更软、更抓球），且额外吃掉切向速度形成“闷”感。
-    void applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool jaw);
+    // 返回法向冲量（单位质量，m/s）；outJt 输出切向冲量（单位质量，m/s）。
+    float applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool jaw, float* outJt = nullptr);
     // 球心是否已越过某袋口的袋口线（进入袋喉）。
     bool insidePocketThroat(const glm::vec2& p, int pocketIndex) const;
     void applyFriction(BallBody& ball, float dt) const;
     // 开球线越线记录（中八合法开球判定）。
     void trackLineCrossings();
+    // 统一推送一条 Outcome 事件（容量上限、时间戳/杆号自动填充）。
+    void pushOutcome(OutcomeEvent event);
 
     TableConfig mConfig;
     std::vector<BallBody> mBalls;
@@ -201,6 +226,8 @@ private:
     PhysicsParams mParams;
     ShotLog mLog;
     int mShotCount = 0;  // 本局已击杆数（shotNo = mShotCount）
-    std::vector<CollisionEvent> mEvents;
+    std::vector<OutcomeEvent> mEvents;
+    double mShotClock = 0.0;  // 本杆内累计仿真时间（秒）
+    int mSubstep = 0;         // 本杆内子步序号
     std::vector<int> mLineSide;  // 每颗球相对开球线的上一侧（+1 越过线，-1 未过线）
 };

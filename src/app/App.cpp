@@ -1409,16 +1409,21 @@ void App::updateSfx() {
         mPhysics.clearEvents();
         return;
     }
-    for (const CollisionEvent& event : mPhysics.events()) {
-        switch (event.kind) {
-            case CollisionEvent::Kind::BallBall:
+    for (const OutcomeEvent& event : mPhysics.events()) {
+        switch (event.type) {
+            case OutcomeEvent::Type::BallBall:
                 mSfx.playBallHit(std::clamp(event.impact / 6.0f, 0.05f, 1.0f));
                 break;
-            case CollisionEvent::Kind::Cushion:
+            case OutcomeEvent::Type::Cushion:
+            case OutcomeEvent::Type::Jaw:
                 mSfx.playCushion(std::clamp(event.impact / 6.0f, 0.05f, 1.0f));
                 break;
-            case CollisionEvent::Kind::Pocket:
+            case OutcomeEvent::Type::Potted:
                 mSfx.playPocket();
+                break;
+            case OutcomeEvent::Type::LineCross:
+            case OutcomeEvent::Type::PocketEnter:
+                // 规则/统计用事件，不发声。
                 break;
         }
     }

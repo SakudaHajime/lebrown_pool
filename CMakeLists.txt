@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+﻿cmake_minimum_required(VERSION 3.16)
 project(LeBrownPool VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -77,6 +77,7 @@ enable_testing()
 add_executable(pool_tests
     tests/test_rules.cpp
     tests/test_physics.cpp
+    tests/test_physics_v2.cpp
     src/game/rules/ModeRules.cpp
     src/game/TableConfig.cpp
     src/physics/PhysicsWorld.cpp

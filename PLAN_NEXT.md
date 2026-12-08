@@ -809,3 +809,12 @@ struct ShotSettlement {
 - 家具贴图（wood_tables/wood_chair/chair_leather/plastic/panel）已补载（此前漏加载导致家具发白）。
 - 截图：.screenshots/venue4_play.png（正常视角可见 LED 横幅）、enue4_turn.png、enue3_turn.png。
 - 预览开关：LOCAL_POOL_VENUE=arena；验收后可设为 pool 默认场馆。
+---
+
+## 25. 物理升级 P0 完成（2026-12-08）
+
+- 新增 OutcomeEvent 统一事件流（碰撞/库边/牙口/越线/落袋，带时间戳、强度、法向/切向冲量）；
+  容量 1024，接入音效消费；ShotLog 旧字段保持兼容。
+- 袋口第二判据：pocketCrossScale（袋心+半径交叉校验），静止球豁免、运动球兜底、可关闭。
+- 新增物理数值回归测试 	ests/test_physics_v2.cpp（5 cases），pool_tests 43/355 全过。
+- 后续：P1a（球-球切向冲量）→ P2（预测解算）→ P4（落袋动画）。

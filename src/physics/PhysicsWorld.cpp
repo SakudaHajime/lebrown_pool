@@ -1,4 +1,4 @@
-#include "physics/PhysicsWorld.h"
+﻿#include "physics/PhysicsWorld.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +9,10 @@ constexpr float kEps = 1e-6f;
 
 // 滑移速度低于该值视为已进入纯滚动。
 constexpr float kSlipEps = 0.02f;
+
+// 默认球质量（kg，2¼ 寸）/ 事件流容量上限 / 事件能量估算用。
+constexpr float kBallMass = 0.170f;
+constexpr std::size_t kMaxOutcomeEvents = 1024;
 
 // 点到线段的距离：摆球合法性检查用（库鼻/斜切段都是有限线段）。
 float pointSegmentDistance(const glm::vec2& p, const glm::vec2& a, const glm::vec2& b) {
@@ -45,6 +49,16 @@ float FrictionCurve::at(float speed) const {
     return points.back().y;
 }
 
+void PhysicsWorld::pushOutcome(OutcomeEvent event) {
+    if (mEvents.size() >= kMaxOutcomeEvents) {
+        return;
+    }
+    event.shotNo = mLog.shotNo;
+    event.t = mShotClock;
+    event.substep = mSubstep;
+    mEvents.push_back(event);
+}
+
 void PhysicsWorld::reset(const TableConfig& config, const std::vector<BallSpec>& rack) {
     mConfig = config;
     mParams = PhysicsParams{};
@@ -67,6 +81,8 @@ void PhysicsWorld::reset(const TableConfig& config, const std::vector<BallSpec>&
     mLog = ShotLog{};
     mShotCount = 0;
     mEvents.clear();
+    mShotClock = 0.0;
+    mSubstep = 0;
     mLineSide.clear();
     buildColliders();
 }
@@ -249,6 +265,8 @@ bool PhysicsWorld::strikeCue(const glm::vec2& dir, float speed, const glm::vec2&
     mLog.struck = true;
     mLog.shotNo = ++mShotCount;
     mEvents.clear();
+    mShotClock = 0.0;
+    mSubstep = 0;
     // 初始化“过开球线”判定的起始侧：中八合法开球按本杆越线的球数（含母球）判定。
     {
         const float lineX = -mConfig.playLength * 0.5f + mConfig.playLength * 0.25f;
@@ -507,6 +525,8 @@ void PhysicsWorld::step(float dt) {
 
     const float h = dt / static_cast<float>(substeps);
     for (int i = 0; i < substeps; ++i) {
+        mShotClock += static_cast<double>(h);
+        ++mSubstep;
         integrate(h);
         trackLineCrossings();
         // 两轮迭代处理叠球，开球堆叠时更稳定。
@@ -538,6 +558,11 @@ void PhysicsWorld::trackLineCrossings() {
             mLog.lineCrossBalls.end()) {
             mLog.lineCrossBalls.push_back(i);
         }
+        OutcomeEvent event;
+        event.type = OutcomeEvent::Type::LineCross;
+        event.a = i;
+        event.pos = ball.p;
+        pushOutcome(event);
     }
 }
 
@@ -670,10 +695,22 @@ void PhysicsWorld::resolveBallBall() {
                     }
                 }
 
-                // 碰撞事件（供音频）。
-                if (vn > 0.02f && mEvents.size() < 512u) {
-                    mEvents.push_back({CollisionEvent::Kind::BallBall, i, j, vn,
-                                       a.p + n * mConfig.ballRadius});
+                // 碰撞事件（供音频/统计）：法向相对速度作为强度，切向相对速度一并记录。
+                if (vn > 0.02f) {
+                    const glm::vec2 vRel = a.v - b.v;
+                    const float vnPost = glm::dot(vRel, n);
+                    const glm::vec2 vtVec = vRel - n * vnPost;
+                    OutcomeEvent event;
+                    event.type = OutcomeEvent::Type::BallBall;
+                    event.a = i;
+                    event.b = j;
+                    event.pos = a.p + n * mConfig.ballRadius;
+                    event.normal = n;
+                    event.impact = vn;
+                    event.tangent = glm::length(vtVec);
+                    event.jn = impulse;
+                    event.energyIn = 0.5f * kBallMass * vn * vn;
+                    pushOutcome(event);
                 }
             }
 
@@ -698,10 +735,14 @@ bool PhysicsWorld::insidePocketThroat(const glm::vec2& p, int pocketIndex) const
     return glm::dot(p - lineMid, pocket.mouthNormal) > 0.0f;
 }
 
-void PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool jaw) {
+float PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool jaw,
+                                        float* outJt) {
     const float vn = glm::dot(ball.v, n);
     if (vn >= 0.0f) {
-        return;
+        if (outJt != nullptr) {
+            *outJt = 0.0f;
+        }
+        return 0.0f;
     }
     const float vnIn = -vn;
 
@@ -718,6 +759,9 @@ void PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool 
     const float jn = (1.0f + rest) * vnIn;
     ball.v += n * jn;
 
+    // 切向冲量累计（仅用于 Outcome 事件记录，不参与解算）。
+    float jtTotal = 0.0f;
+
     const float mu = jaw ? mParams.jawFriction : mParams.cushionFriction;
 
     // 左右塞：侧旋在接触点产生切向表面速度，摩擦把它部分转成球心切向速度，
@@ -728,6 +772,7 @@ void PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool 
         const float maxJt = mu * jn;
         const float deltaVt = std::clamp(ball.english.x * vnIn * 1.1f, -maxJt, maxJt);
         ball.v -= t * deltaVt;
+        jtTotal += deltaVt;
         const float used = std::min(0.6f, std::fabs(deltaVt) / std::max(vnIn, kEps));
         ball.english.x *= (1.0f - used);
     }
@@ -739,6 +784,7 @@ void PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool 
         if (vtLen > kEps) {
             const float jt = std::min(vtLen, 0.55f * mu * jn);
             ball.v -= (vt / vtLen) * jt;
+            jtTotal += jt;
         }
         ball.english.x *= 0.70f;
     }
@@ -749,6 +795,10 @@ void PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool 
         ball.travel = ball.v / postSpeed;
     }
     ball.spin = ball.rollSpeed / mConfig.ballRadius;
+    if (outJt != nullptr) {
+        *outJt = jtTotal;
+    }
+    return jn;
 }
 
 void PhysicsWorld::resolveCushions() {
@@ -771,7 +821,8 @@ void PhysicsWorld::resolveCushions() {
         }
 
         // 碰库响应：法向非刚体，切向由库边摩擦钳制。
-        auto record = [&](const glm::vec2& contact, float vnIn) {
+        auto record = [&](const glm::vec2& contact, float vnIn, float tangentSpeed, float jn,
+                           float jt, bool jaw) {
             if (mLog.struck) {
                 if (ball.number == 0) {
                     ++mLog.cushionHits;
@@ -790,17 +841,27 @@ void PhysicsWorld::resolveCushions() {
                     }
                 }
             }
-            if (vnIn > 0.02f && mEvents.size() < 512u) {
-                mEvents.push_back({CollisionEvent::Kind::Cushion, index, -1, vnIn, contact});
-            }
+            OutcomeEvent event;
+            event.type = jaw ? OutcomeEvent::Type::Jaw : OutcomeEvent::Type::Cushion;
+            event.a = index;
+            event.pos = contact;
+            event.impact = vnIn;
+            event.tangent = tangentSpeed;
+            event.jn = jn;
+            event.jt = jt;
+            pushOutcome(event);
         };
         auto respond = [&](const glm::vec2& n, const glm::vec2& contact, bool jaw) {
             const float vnIn = -glm::dot(ball.v, n);
             if (vnIn <= 0.0f) {
                 return;
             }
-            applyCushionImpulse(ball, n, jaw);
-            record(contact, vnIn);
+            const glm::vec2 vBefore = ball.v;
+            const float vnBefore = glm::dot(vBefore, n);
+            const glm::vec2 tBefore = vBefore - n * vnBefore;
+            float jt = 0.0f;
+            const float jn = applyCushionImpulse(ball, n, jaw, &jt);
+            record(contact, vnIn, glm::length(tBefore), jn, jt, jaw);
         };
 
         for (const Segment& seg : mSegments) {
@@ -851,7 +912,7 @@ void PhysicsWorld::resolveCushions() {
                 const float vnIn = -glm::dot(ball.v, n);
                 if (vnIn <= mParams.bevelSoftCatch) {
                     // 慢球只被“托”出斜切面，速度方向不变 → 顺牙帮滑进袋喉。
-                    record(closest, vnIn);
+                    record(closest, vnIn, 0.0f, 0.0f, 0.0f, true);
                     continue;
                 }
                 // 高速才软弹，形成撞牙回弹的晃袋。
@@ -894,11 +955,24 @@ void PhysicsWorld::resolveJaws(float dt) {
 
             const float vnIn = -glm::dot(ball.v, n);
             if (vnIn > 0.0f) {
-                applyCushionImpulse(ball, n, true);
-                // 牙口不算库边，仅发碰撞音（强度按牙口法向速度）。
-                if (vnIn > 0.02f && mEvents.size() < 512u) {
-                    mEvents.push_back({CollisionEvent::Kind::Cushion, index, -1, vnIn,
-                                       ball.p - n * r});
+                const glm::vec2 vBefore = ball.v;
+                const float vnBefore = glm::dot(vBefore, n);
+                const glm::vec2 tBefore = vBefore - n * vnBefore;
+                float jt = 0.0f;
+                const float jn = applyCushionImpulse(ball, n, true, &jt);
+                // 牙口事件：带牙口序号与袋口序号，供音效/统计/回放区分"撞牙"。
+                if (vnIn > 0.02f) {
+                    OutcomeEvent event;
+                    event.type = OutcomeEvent::Type::Jaw;
+                    event.a = index;
+                    event.pocket = jaw.pocket;
+                    event.pos = ball.p - n * r;
+                    event.normal = n;
+                    event.impact = vnIn;
+                    event.tangent = glm::length(tBefore);
+                    event.jn = jn;
+                    event.jt = jt;
+                    pushOutcome(event);
                 }
             }
 
@@ -1011,6 +1085,28 @@ bool PhysicsWorld::capturePockets() {
             }
         }
 
+        // 第二判据（兜底交叉校验）：球已进入袋喉（越过袋口支撑线），且球心落在
+        // "袋心 + 半径"圆内时，即使台面矩形判据因数值原因未触发，也判落袋。
+        // pocketCrossScale = 0 时关闭，行为回退到单判据。
+        // 注意：静止球不参与第二判据——"自由球可摆在袋口边缘"依赖静止球有台呢支撑，
+        // 只有仍在运动（被击出/滚动中）的球才会被袋心圆兜住。
+        const bool moving = glm::length(ball.v) > mParams.stopSpeed ||
+                            std::fabs(ball.rollSpeed) > mParams.stopSpeed;
+        if (!potted && moving && mParams.pocketCrossScale > 0.0f) {
+            for (int pi = 0; pi < static_cast<int>(mPockets.size()); ++pi) {
+                if (!insidePocketThroat(ball.p, pi)) {
+                    continue;
+                }
+                const Pocket& pk = mPockets[pi];
+                const float d = glm::length(ball.p - pk.center);
+                if (d <= pk.radius + mParams.pocketCrossScale * mConfig.ballRadius) {
+                    potted = true;
+                    pottedPocket = pi;
+                    break;
+                }
+            }
+        }
+
         // 极端兜底：球心飞到台面外很远（穿模），也按落袋处理。
         if (!potted && (std::fabs(ball.p.x) > hx + 0.30f || std::fabs(ball.p.y) > hz + 0.30f)) {
             potted = true;
@@ -1027,9 +1123,13 @@ bool PhysicsWorld::capturePockets() {
                 mLog.potted.push_back(index);
                 mLog.pottedPockets.push_back(pottedPocket);
             }
-            if (mEvents.size() < 512u) {
-                mEvents.push_back({CollisionEvent::Kind::Pocket, index, -1, pocketSpeed, ball.p});
-            }
+            OutcomeEvent event;
+            event.type = OutcomeEvent::Type::Potted;
+            event.a = index;
+            event.pocket = pottedPocket;
+            event.pos = ball.p;
+            event.impact = pocketSpeed;
+            pushOutcome(event);
             anyPotted = true;
         }
     }

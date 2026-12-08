@@ -1,7 +1,9 @@
 ﻿# 物理 / 渲染升级施工计划（V2）
 
 > 依据：[PHYSICS_COMPARE.md](PHYSICS_COMPARE.md)（本项目与 tailuge/billiards 的逐项对比）。
-> 本文只做**施工规划**，不改代码；每个阶段都可独立验收、独立回滚。
+> 本文只做**施工规划**；每个阶段都可独立验收、独立回滚。
+>
+> **进度：P0 已完成（2026-12-08）** —— Outcome 事件流、袋口第二判据、物理数值回归测试已落地（见文末 P0 记录）。
 > 目标：把"2D 平面物理 + 2D 渲染"升级为"**平面约束的 2D 物理 + 3D 渲染 + 论文级库边求解器 + 统一事件流 + 落袋动画**"，同时保持联机快照、240 Hz 主循环、毫米制台型配置不变。
 
 ---
@@ -499,3 +501,19 @@ public:
 - **库边模型接口 + Han** 作为可选开关，避免默认手感突变；
 - **Stronge/Mathavan** 只在三库/开仑做可选实验，参数必须按本项目重标定；
 - 所有阶段都有开关，任何一项出问题都能回退到现状。
+
+---
+
+## 附：P0 实施记录（2026-12-08，已完成）
+
+- **Outcome 事件流**（PhysicsWorld.h/.cpp）：OutcomeEvent{type, shotNo, t, substep, a, b, pocket, jaw, pos, normal, impact, tangent, jn, jt, energyIn, flags}；
+  - 类型：BallBall / Cushion / Jaw / LineCross / PocketEnter / Potted；
+  - 时间戳：mShotClock 按子步累加，shotNo 自动填充；容量 512 → 1024；
+  - 已接入 App::updateSfx()（牙口事件走库边音、落袋走袋口音）；
+- **袋口第二判据**（capturePockets）：pocketCrossScale = 1.0f（PhysicsParams，0 = 关闭）；
+  - 条件：球在袋喉内（越过支撑线）+ 球心落在"袋心 + 半径"圆内 + **球在运动**；
+  - 静止球豁免：保护"自由球可摆袋口边缘"的既有需求；
+- **物理数值回归测试**（	ests/test_physics_v2.cpp，新增 5 cases）：
+  - 库边法向恢复/出射角、球-球等质量法向冲量、台布摩擦减速与停止、
+    事件流时间戳/杆号/强度/类型、袋口第二判据（静止豁免 + 运动兜底 + 关闭回退）；
+- 结果：pool_tests **43 cases / 355 assertions 全过**（原 38/297）；游戏启动冒烟正常。
