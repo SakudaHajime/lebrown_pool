@@ -1,0 +1,39 @@
+# 构建产物
+/build/
+/out/
+/stage/
+/dist/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+*.a
+*.log
+*.ini
+
+# 开发期探针资源（截图、解包产物、临时脚本）
+/.screenshots/
+/tools/_extracted/
+/tools/__pycache__/
+__pycache__/
+*.pyc
+
+# 编辑器 / IDE
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+CMakeUserPresets.json
+
+# 系统文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# DSH/沙箱探针产物
+/.dsh-acl-recovery/
+/.dsh-*

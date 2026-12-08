@@ -1,0 +1,206 @@
+#pragma once
+
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "game/TableConfig.h"
+
+// M2 物理核心（严格 2D）：
+// - 球在 XZ 平面内运动，球心高度恒为球半径，无跳球、无出台。
+// - 球-球：每个子步做圆形重叠检测 + 法向冲量（切向甩球留到 M5）。
+// - 球-库：圆-线段最近点检测，法向反弹；袋口处库边线段留缺口。
+// - 落袋：袋口捕获圆 + 越过库线判定；越过库线只可能发生在缺口处。
+// - 摩擦（对齐外部参考台布参数）：接触点滑移速度 slip = v - ωR，
+//   slip != 0 时按 μs 减速平动并加速自转，slip 归零后转入纯滚动按 μr 减速；
+//   μs/μr 都是速度的分段线性折线，低速段更“滑”、高速段略“涩”。
+struct BallBody {
+    int number = 0;        // 0 = 母球，-1 = 无编号球（斯诺克红球等）
+    glm::vec3 color{1.0f};
+    glm::vec2 p{0.0f};     // 台面坐标 (x, z)
+    glm::vec2 v{0.0f};
+    glm::vec2 travel{1.0f, 0.0f};  // 最近一次运动方向（球停下后仍用于自转结算）
+    float spin = 0.0f;     // 滚动角速度（rad/s，仅供表现）
+    float rollSpeed = 0.0f;  // 自转等效线速度 ωR（沿运动方向，带符号）
+    glm::vec2 english{0.0f};  // 仅母球：x=左右塞(-1..1)，y=高低塞(-1..1)
+    bool active = true;    // 是否仍在台面上
+};
+
+// 单次碰撞事件：供音频/特效按强度取音色与音量。
+struct CollisionEvent {
+    enum class Kind { BallBall, Cushion, Pocket };
+    Kind kind = Kind::BallBall;
+    int a = -1;           // 球的世界索引
+    int b = -1;           // 另一颗球（仅 BallBall）
+    float impact = 0.0f;  // 法向相对速度 (m/s)
+    glm::vec2 pos{0.0f};  // 接触点 / 落袋位置（台面坐标）
+};
+
+// 外部参考台布摩擦折线：x = 速度 (m/s)，y = 摩擦系数；分段线性插值。
+struct FrictionCurve {
+    std::vector<glm::vec2> points;
+
+    // 速度对应的摩擦系数；超出两端时取端点值。
+    float at(float speed) const;
+};
+
+struct PhysicsParams {
+    // 默认值取自外部参考台布参数（860 规格，slide.dynamic / roll.dynamic）。
+    FrictionCurve slideCurve{{glm::vec2{0.0f, 0.160f}, glm::vec2{0.1f, 0.205f},
+                              glm::vec2{1.0f, 0.230f}}};
+    FrictionCurve rollCurve{{glm::vec2{0.0f, 0.0085f}, glm::vec2{0.09f, 0.008775f},
+                             glm::vec2{0.1f, 0.0088f}, glm::vec2{1.0f, 0.0099f}}};
+    // 库边不是完全刚体：恢复系数随入射速度下降（高速压缩吸能更多，低速更“弹”）。
+    FrictionCurve cushionRestCurve{{glm::vec2{0.0f, 0.90f}, glm::vec2{0.5f, 0.84f},
+                                   glm::vec2{1.5f, 0.78f}, glm::vec2{4.0f, 0.70f}}};
+    // 袋牙不是普通库边：皮革牙口更软、更吸能，且抓球（切向损耗）明显。
+    FrictionCurve jawRestCurve{{glm::vec2{0.0f, 0.62f}, glm::vec2{0.8f, 0.52f},
+                                glm::vec2{2.5f, 0.42f}}};
+    float slideScale = 1.0f;           // 滑动摩擦整体倍率（手感微调）
+    float rollScale = 1.0f;            // 滚动阻力整体倍率
+    float cushionMultiplier = 1.0f;    // .cltx cushionMultiplier（斯诺克 1.2）
+    float cushionFriction = 0.16f;     // 库边摩擦系数（限制切向冲量，体现“抓球”）
+    float jawFriction = 0.30f;         // 牙口切向抓力（大于库边，球“闷”在牙上）
+    float jawRadiusScale = 0.14f;      // 牙口圆弧半径 = 0.14R（袋角圆润度，别太大否则袋口变窄）
+    float jawFunnelAccel = 1.2f;       // 袋喉指向袋心的漏斗加速度 (m/s²)
+    float jawFunnelCreep = 0.06f;      // 袋喉内慢球的最低内滑速度 (m/s)
+    float jawSoftCatch = 0.30f;        // 慢球撞牙阈值：低于此速度改为沿牙面切向滑入袋 (m/s)
+    // 袋口斜切段（库鼻→袋喉唇）低速阈值：低于此速度不再向台面硬弹，
+    // 而是贴着斜切面（标准平行牙帮）滑向袋喉唇端进袋；高于此速度才软弹形成晃袋。
+    float bevelSoftCatch = 0.90f;
+    // 落袋判据：球心越过台面边界（离开台面平面）才算落袋；球心仍在台面内时
+    // 即使压在袋口悬空区也有台呢支撑，不会掉袋（与主流台球物理做法一致）。
+    float ballRestitution = 0.95f;     // 球-球恢复系数
+    float cushionRestitution = 0.75f;  // 球-库恢复系数（兜底，实际用 cushionRestCurve）
+    float stopSpeed = 0.010f;          // 停止速度阈值 (m/s)
+    float gravity = 9.81f;
+};
+
+// 一杆的结果日志，供规则层判定（M4/M5）。
+struct ShotLog {
+    bool struck = false;         // 本杆是否已击出
+    int shotNo = 0;              // 本局第几杆（1 = 开球）
+    int firstHit = -1;           // 母球第一颗碰到的球（世界索引）
+    int cushionHits = 0;         // 母球碰库次数
+    int objectCushionHits = 0;   // 目标球碰库次数（总次数，保留兼容）
+    // 本杆碰过库的不同目标球（世界索引，按首次碰库顺序、去重）。
+    // 中八开球“至少 4 颗目标球碰库”必须按这个集合计数，不能用碰撞次数。
+    std::vector<int> objectCushionBalls;
+    // 本杆越过开球线的球（世界索引，按首次越线顺序、去重）。
+    // 中八合法开球要求“至少 4 球次过线（含母球）”。
+    std::vector<int> lineCrossBalls;
+    // 首碰之后才发生的碰库次数（用于“碰球后无球碰库”判定，排除击球前的翻库）。
+    int cushionHitsAfterContact = 0;
+    int objectCushionHitsAfterContact = 0;
+    std::vector<int> potted;     // 本杆落袋球的世界索引
+    std::vector<int> pottedPockets;  // 与 potted 一一对应的袋口序号（越界兜底为 -1）
+};
+
+// 瞄准预览：供辅助线绘制（不做真实模拟）。
+struct AimPreview {
+    float distance = 0.0f;          // 母球中心到最近碰撞点的距离
+    bool hitBall = false;
+    int hitBallIndex = -1;
+    glm::vec2 ghostCenter{0.0f};    // 假想球中心（母球与目标球相切时）
+    glm::vec2 objectDir{0.0f};      // 目标球预计出球方向（单位）
+    bool hitCushion = false;
+    glm::vec2 cushionNormal{0.0f};  // 碰库点法向（指向台内）
+};
+
+class PhysicsWorld {
+public:
+    void reset(const TableConfig& config, const std::vector<BallSpec>& rack);
+    void step(float dt);
+
+    // 母球击打：dir 为单位方向，speed 为出杆速度（m/s）；仅当所有球停止时生效。
+    bool strikeCue(const glm::vec2& dir, float speed);
+    // 带加塞：english.x 为左右塞，english.y 为高低塞（跟随/缩杆），范围 -1..1。
+    // tilt 为杆面与台面的夹角（弧度，0=水平，>0=杆尾抬起、向下扎杆）。
+    bool strikeCue(const glm::vec2& dir, float speed, const glm::vec2& english,
+                   float tilt = 0.0f);
+    bool allStopped() const;
+    // 母球世界索引；不存在时返回 -1。
+    int cueIndex() const;
+    // 摆放/复位母球（自由球或母球落袋后），位置会被夹到可打区内。
+    bool placeCueBall(const glm::vec2& pos);
+    // 把已落袋的球摆回台面（如犯规落袋的 9 号球）。
+    bool restoreBall(int index, const glm::vec2& pos);
+    // 联机快照：直接设定球位与是否在台面上（主机权威，不做夹取/合法性检查）。
+    void applyBallState(int index, const glm::vec2& pos, bool active);
+    // 当前母球位置的瞄准预览；dir 为单位方向。
+    AimPreview previewAim(const glm::vec2& dir) const;
+    // 台面可打区半长/半宽（到库鼻）。
+    float halfLength() const { return mConfig.playLength * 0.5f; }
+    float halfWidth() const { return mConfig.playWidth * 0.5f; }
+    // 袋口数量与袋口中心（台面坐标），供报袋选择与提示。
+    int pocketCount() const { return static_cast<int>(mPockets.size()); }
+    glm::vec2 pocketCenter(int index) const {
+        return (index >= 0 && index < pocketCount()) ? mPockets[index].center : glm::vec2{0.0f};
+    }
+
+    // 台面碰撞几何（只读）：供 2D 上帝视角面板绘制真实库边/袋角形状。
+    struct Segment {
+        glm::vec2 a;
+        glm::vec2 b;
+        int pocketA = -1;  // 端点 a 相邻的袋口序号（-1 = 无袋/非牙口）
+        int pocketB = -1;  // 端点 b 相邻的袋口序号
+    };
+    struct Pocket {
+        glm::vec2 center;
+        float radius = 0.0f;          // 袋口捕获半径（球心进入即可能落袋）
+        glm::vec2 mouthMid{0.0f};     // 袋口线（两颗牙之间）中点
+        glm::vec2 mouthNormal{0.0f};  // 由台面指向袋内的单位法向
+        // 支撑线相对袋口线沿法向外移量：袋口实际“孔沿”取两库鼻末端（nose1）连线，
+        // 它比 nose0 连线更靠袋内。球心越过支撑线才算失去台面支撑（可落袋/不可摆球）。
+        float mouthOffset = 0.0f;
+    };
+    // 袋牙：袋口两侧的圆弧碰撞体。球进入袋喉后由它导球/回弹，形成晃袋。
+    struct Jaw {
+        glm::vec2 center;
+        float radius = 0.0f;
+        int pocket = -1;
+        glm::vec2 outDir{0.0f};  // 唇 → 袋心方向：牙心沿此方向外移半径，贴合斜切面
+    };
+
+    const std::vector<Segment>& segments() const { return mSegments; }
+    const std::vector<Pocket>& pockets() const { return mPockets; }
+    const std::vector<Jaw>& jaws() const { return mJaws; }
+    // 摆球/自由球落点是否合法：不越过可打区、不压库/袋牙、不与其它活动球重叠。
+    bool canPlaceCueBall(const glm::vec2& pos) const;
+
+    const std::vector<BallBody>& balls() const { return mBalls; }
+    const ShotLog& shotLog() const { return mLog; }
+    // 本帧产生的碰撞事件；由调用方读取后 clearEvents()。
+    const std::vector<CollisionEvent>& events() const { return mEvents; }
+    void clearEvents() { mEvents.clear(); }
+    PhysicsParams& params() { return mParams; }
+    const PhysicsParams& params() const { return mParams; }
+    float ballRadius() const { return mConfig.ballRadius; }
+
+private:
+    void buildColliders();
+    void integrate(float dt);
+    void resolveBallBall();
+    void resolveCushions();
+    void resolveJaws(float dt);
+    bool capturePockets();
+    // 球-库/球-牙共用的冲量求解：法向用恢复折线，切向含侧塞与摩擦钳制。
+    // jaw=true 时使用牙口参数（更软、更抓球），且额外吃掉切向速度形成“闷”感。
+    void applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool jaw);
+    // 球心是否已越过某袋口的袋口线（进入袋喉）。
+    bool insidePocketThroat(const glm::vec2& p, int pocketIndex) const;
+    void applyFriction(BallBody& ball, float dt) const;
+    // 开球线越线记录（中八合法开球判定）。
+    void trackLineCrossings();
+
+    TableConfig mConfig;
+    std::vector<BallBody> mBalls;
+    std::vector<Segment> mSegments;
+    std::vector<Pocket> mPockets;
+    std::vector<Jaw> mJaws;
+    PhysicsParams mParams;
+    ShotLog mLog;
+    int mShotCount = 0;  // 本局已击杆数（shotNo = mShotCount）
+    std::vector<CollisionEvent> mEvents;
+    std::vector<int> mLineSide;  // 每颗球相对开球线的上一侧（+1 越过线，-1 未过线）
+};
