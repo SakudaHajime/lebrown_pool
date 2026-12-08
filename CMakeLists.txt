@@ -79,6 +79,8 @@ add_executable(pool_tests
     tests/test_physics.cpp
     tests/test_physics_v2.cpp
     tests/test_physics_throw.cpp
+    tests/test_physics_predictive.cpp
+    tests/test_physics_perf.cpp
     src/game/rules/ModeRules.cpp
     src/game/TableConfig.cpp
     src/physics/PhysicsWorld.cpp

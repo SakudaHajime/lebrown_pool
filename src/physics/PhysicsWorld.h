@@ -210,8 +210,13 @@ private:
     void buildColliders();
     void integrate(float dt);
     void resolveBallBall();
-    void resolveCushions();
-    void resolveJaws(float dt);
+    // P2：预测解算（用 p + v·h 预测步末位置，只改速度不改位置）。返回是否施加了冲量。
+    bool resolveBallBallPredictive(float h);
+    // predictH > 0 时进入"预测模式"：用预测位置做检测/法向，不写回位置（不推挤）。
+    void resolveCushions(float predictH = 0.0f);
+    void resolveJaws(float dt, float predictH = 0.0f);
+    // 球-球冲量（法向 + 切向甩球/传旋 + 角冲量 + 事件 + 首碰记录）；两条路径共用。
+    void applyBallBallContact(int i, int j, const glm::vec2& n, float vn);
     bool capturePockets();
     // 球-库/球-牙共用的冲量求解：法向用恢复折线，切向含侧塞与摩擦钳制。
     // jaw=true 时使用牙口参数（更软、更抓球），且额外吃掉切向速度形成“闷”感。
@@ -236,5 +241,9 @@ private:
     std::vector<OutcomeEvent> mEvents;
     double mShotClock = 0.0;  // 本杆内累计仿真时间（秒）
     int mSubstep = 0;         // 本杆内子步序号
+    // 预测解算迭代上限：8 次内收敛用"提前解算"，否则降级回旧的重叠位置修正。
+    int mPredictIters = 8;
+    // 预测模式下的"是否施加了冲量"标记：由 resolveCushions/resolveJaws 置位。
+    bool mPredictDirty = false;
     std::vector<int> mLineSide;  // 每颗球相对开球线的上一侧（+1 越过线，-1 未过线）
 };

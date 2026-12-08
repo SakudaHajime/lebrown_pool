@@ -827,3 +827,13 @@ struct ShotSettlement {
 - 新增可调参数：allFrictionMu0/Mu1/Exp、allThrowScale（0 = 关闭）、englishSpinSpeed。
 - Outcome 事件流补充 	angent/jt 字段；新增 	ests/test_physics_throw.cpp（2 cases）。
 - pool_tests 45 cases / 372 assertions 全过；下一步 P2（预测步末 + 提前解算）。
+---
+
+## 27. 物理升级 P2 完成（2026-12-08）
+
+- step()：子步内先"预测步末位置 → 提前解算速度（不改位置）→ 收敛后积分"，
+  迭代上限 8，未收敛自动降级回旧的重叠位置修正（不抛异常）。
+- 抽出 pplyBallBallContact() 共用球-球冲量；esolveCushions/resolveJaws 支持预测模式。
+- 新增压力测试 	ests/test_physics_predictive.cpp（开球堆叠 / 高速撞库不穿透、不注入能量）
+  与性能基线 	ests/test_physics_perf.cpp（16 球开球 0.0032 ms/步）。
+- pool_tests 48 cases / 308,540 assertions 全过；练习/斯诺克冒烟正常。下一步 P4（落袋动画 + 平面约束渲染）。

@@ -527,14 +527,36 @@ void PhysicsWorld::step(float dt) {
     for (int i = 0; i < substeps; ++i) {
         mShotClock += static_cast<double>(h);
         ++mSubstep;
+
+        // P2 主路径：先预测"这一子步走完会不会撞"，会撞就先把速度解算掉（不改位置），
+        // 反复迭代到整步无碰撞后再积分——避免"先重叠再推开"带来的抖动与能量记账问题。
+        bool converged = false;
+        for (int iter = 0; iter < mPredictIters; ++iter) {
+            mPredictDirty = false;
+            bool changed = resolveBallBallPredictive(h);
+            // 库边/牙口预测模式：用预测位置检测，只改速度，不写回位置。
+            resolveCushions(h);
+            resolveJaws(h, h);
+            changed = changed || mPredictDirty;
+            if (!changed) {
+                converged = true;
+                break;
+            }
+        }
+
         integrate(h);
         trackLineCrossings();
-        // 两轮迭代处理叠球，开球堆叠时更稳定。
-        resolveBallBall();
-        resolveBallBall();
-        resolveCushions();
-        // 袋喉内：牙口圆弧约束 + 漏斗吸引（轻推也能被含进袋）。
-        resolveJaws(h);
+
+        if (!converged) {
+            // 降级兜底：预测迭代没收敛（极端堆叠/异常参数）→ 走旧的重叠位置修正。
+            resolveBallBall();
+            resolveBallBall();
+            resolveCushions();
+            resolveJaws(h);
+        } else {
+            // 收敛后仍需处理袋喉内的漏斗/慢球导入（位置约束，只在积分后做）。
+            resolveJaws(h);
+        }
         capturePockets();
     }
 }
@@ -673,95 +695,137 @@ void PhysicsWorld::resolveBallBall() {
             a.p -= n * (overlap * 0.5f);
             b.p += n * (overlap * 0.5f);
 
-            // 等质量弹性碰撞：只处理沿法向的接近分量，切向保持（甩球留到 M5）。
             const float vn = glm::dot(a.v - b.v, n);
-            if (vn > 0.0f) {
-                const bool cueIsA = (a.number == 0);
-                const bool cueIsB = (b.number == 0);
-                BallBody* cue = cueIsA ? &a : (cueIsB ? &b : nullptr);
+            applyBallBallContact(i, j, n, vn);
+        }
+    }
+}
 
-                const float impulse = (1.0f + mParams.ballRestitution) * vn * 0.5f;
-                a.v -= n * impulse;
-                b.v += n * impulse;
+void PhysicsWorld::applyBallBallContact(int i, int j, const glm::vec2& n, float vn) {
+    BallBody& a = mBalls[i];
+    BallBody& b = mBalls[j];
+    // 等质量弹性碰撞：法向冲量 + 切向甩球/传旋（见下）；vn 由调用方按当前/预测几何给出。
+    if (vn > 0.0f) {
+        const bool cueIsA = (a.number == 0);
+        const bool cueIsB = (b.number == 0);
+        BallBody* cue = cueIsA ? &a : (cueIsB ? &b : nullptr);
 
-                // ---- 球-球切向摩擦冲量（甩球 throw / 传旋）----
-                // 接触点切向相对表面速度 = 两球平动切向差 + 侧旋在接触点产生的切向速度差。
-                // 侧旋 ω_y 在接触点（r = ±R·n）产生表面速度 ω_y·(up × n)·R，两球接触点
-                // 方向相反，因此同号侧旋会叠加到相对滑移上。
-                float contactVt = 0.0f;
-                float contactJt = 0.0f;
-                {
-                    const glm::vec2 relV = a.v - b.v;
-                    const glm::vec2 relVt = relV - n * glm::dot(relV, n);
-                    const glm::vec2 sideDir{n.y, -n.x};  // up × n 在 xz 平面
-                    const float sideA = a.english.x * mParams.englishSpinSpeed;
-                    const float sideB = b.english.x * mParams.englishSpinSpeed;
-                    const glm::vec2 vtVec = relVt + sideDir * (sideA + sideB);
-                    contactVt = glm::length(vtVec);
-                    if (contactVt > kEps) {
-                        const float mu = mParams.ballFrictionMu0 +
-                                         (mParams.ballFrictionMu1 - mParams.ballFrictionMu0) *
-                                             std::exp(-mParams.ballFrictionExp * contactVt);
-                        const float maxJt = mu * impulse;             // 每球速度改变量上限
-                        const float stickJt = (2.0f / 7.0f) * contactVt;  // 粘滞上限
-                        const float jt = std::min(maxJt, stickJt) * mParams.ballThrowScale;
-                        if (jt > 0.0f) {
-                            const glm::vec2 tHat = vtVec / contactVt;
-                            contactJt = jt;
-                            a.v -= tHat * jt;
-                            b.v += tHat * jt;
-                            // 角冲量：两球获得同号竖直自转（传旋）。
-                            // Δω_y = -(5/2)·(J_t/(mR))·(n×t)_y，再换算回 english 标度。
-                            // (n × t)_y（xz 平面，y 轴向上）= nz·tx − nx·tz
-                            const float crossY = n.y * tHat.x - n.x * tHat.y;
-                            const float dOmegaY =
-                                -(5.0f / 2.0f) * (jt / mConfig.ballRadius) * crossY;
-                            const float dEnglish =
-                                dOmegaY * mConfig.ballRadius /
-                                std::max(mParams.englishSpinSpeed, 0.1f);
-                            a.english.x = std::clamp(a.english.x + dEnglish, -1.0f, 1.0f);
-                            b.english.x = std::clamp(b.english.x + dEnglish, -1.0f, 1.0f);
-                        }
-                    }
-                }
+        const float impulse = (1.0f + mParams.ballRestitution) * vn * 0.5f;
+        a.v -= n * impulse;
+        b.v += n * impulse;
 
-                // 高低塞：碰球后把自转参考轴对齐到碰后速度方向，自转量按投影保留。
-                // 跟进/缩杆随后由滑移摩擦自然产生，这里不再额外施加冲量（避免双重施加）。
-                if (cue) {
-                    const float postSpeed = glm::length(cue->v);
-                    if (postSpeed > kEps) {
-                        const glm::vec2 newTravel = cue->v / postSpeed;
-                        cue->rollSpeed *= glm::dot(cue->travel, newTravel);
-                        cue->travel = newTravel;
-                    }
-                }
-
-                // 碰撞事件（供音频/统计）：法向相对速度作为强度，切向相对速度一并记录。
-                if (vn > 0.02f) {
-                    OutcomeEvent event;
-                    event.type = OutcomeEvent::Type::BallBall;
-                    event.a = i;
-                    event.b = j;
-                    event.pos = a.p + n * mConfig.ballRadius;
-                    event.normal = n;
-                    event.impact = vn;
-                    event.tangent = contactVt;
-                    event.jn = impulse;
-                    event.jt = contactJt;
-                    event.energyIn = 0.5f * kBallMass * vn * vn;
-                    pushOutcome(event);
-                }
-            }
-
-            if (mLog.struck && mLog.firstHit < 0) {
-                if (a.number == 0 && b.number != 0) {
-                    mLog.firstHit = j;
-                } else if (b.number == 0 && a.number != 0) {
-                    mLog.firstHit = i;
+        // ---- 球-球切向摩擦冲量（甩球 throw / 传旋）----
+        // 接触点切向相对表面速度 = 两球平动切向差 + 侧旋在接触点产生的切向速度差。
+        // 侧旋 ω_y 在接触点（r = ±R·n）产生表面速度 ω_y·(up × n)·R，两球接触点
+        // 方向相反，因此同号侧旋会叠加到相对滑移上。
+        float contactVt = 0.0f;
+        float contactJt = 0.0f;
+        {
+            const glm::vec2 relV = a.v - b.v;
+            const glm::vec2 relVt = relV - n * glm::dot(relV, n);
+            const glm::vec2 sideDir{n.y, -n.x};  // up × n 在 xz 平面
+            const float sideA = a.english.x * mParams.englishSpinSpeed;
+            const float sideB = b.english.x * mParams.englishSpinSpeed;
+            const glm::vec2 vtVec = relVt + sideDir * (sideA + sideB);
+            contactVt = glm::length(vtVec);
+            if (contactVt > kEps) {
+                const float mu = mParams.ballFrictionMu0 +
+                                 (mParams.ballFrictionMu1 - mParams.ballFrictionMu0) *
+                                     std::exp(-mParams.ballFrictionExp * contactVt);
+                const float maxJt = mu * impulse;             // 每球速度改变量上限
+                const float stickJt = (2.0f / 7.0f) * contactVt;  // 粘滞上限
+                const float jt = std::min(maxJt, stickJt) * mParams.ballThrowScale;
+                if (jt > 0.0f) {
+                    const glm::vec2 tHat = vtVec / contactVt;
+                    contactJt = jt;
+                    a.v -= tHat * jt;
+                    b.v += tHat * jt;
+                    // 角冲量：两球获得同号竖直自转（传旋）。
+                    // Δω_y = -(5/2)·(J_t/(mR))·(n×t)_y，再换算回 english 标度。
+                    // (n × t)_y（xz 平面，y 轴向上）= nz·tx − nx·tz
+                    const float crossY = n.y * tHat.x - n.x * tHat.y;
+                    const float dOmegaY =
+                        -(5.0f / 2.0f) * (jt / mConfig.ballRadius) * crossY;
+                    const float dEnglish =
+                        dOmegaY * mConfig.ballRadius /
+                        std::max(mParams.englishSpinSpeed, 0.1f);
+                    a.english.x = std::clamp(a.english.x + dEnglish, -1.0f, 1.0f);
+                    b.english.x = std::clamp(b.english.x + dEnglish, -1.0f, 1.0f);
                 }
             }
         }
+
+        // 高低塞：碰球后把自转参考轴对齐到碰后速度方向，自转量按投影保留。
+        // 跟进/缩杆随后由滑移摩擦自然产生，这里不再额外施加冲量（避免双重施加）。
+        if (cue) {
+            const float postSpeed = glm::length(cue->v);
+            if (postSpeed > kEps) {
+                const glm::vec2 newTravel = cue->v / postSpeed;
+                cue->rollSpeed *= glm::dot(cue->travel, newTravel);
+                cue->travel = newTravel;
+            }
+        }
+
+        // 碰撞事件（供音频/统计）：法向相对速度作为强度，切向相对速度一并记录。
+        if (vn > 0.02f) {
+            OutcomeEvent event;
+            event.type = OutcomeEvent::Type::BallBall;
+            event.a = i;
+            event.b = j;
+            event.pos = a.p + n * mConfig.ballRadius;
+            event.normal = n;
+            event.impact = vn;
+            event.tangent = contactVt;
+            event.jn = impulse;
+            event.jt = contactJt;
+            event.energyIn = 0.5f * kBallMass * vn * vn;
+            pushOutcome(event);
+        }
     }
+
+    if (mLog.struck && mLog.firstHit < 0) {
+        if (a.number == 0 && b.number != 0) {
+            mLog.firstHit = j;
+        } else if (b.number == 0 && a.number != 0) {
+            mLog.firstHit = i;
+        }
+    }
+}
+
+bool PhysicsWorld::resolveBallBallPredictive(float h) {
+    const float r = mConfig.ballRadius;
+    const float diameter = r * 2.0f;
+    const int count = static_cast<int>(mBalls.size());
+    bool any = false;
+
+    for (int i = 0; i < count; ++i) {
+        BallBody& a = mBalls[i];
+        if (!a.active) {
+            continue;
+        }
+        for (int j = i + 1; j < count; ++j) {
+            BallBody& b = mBalls[j];
+            if (!b.active) {
+                continue;
+            }
+            // 步末预测位置：p + v·h。
+            const glm::vec2 predA = a.p + a.v * h;
+            const glm::vec2 predB = b.p + b.v * h;
+            const glm::vec2 delta = predB - predA;
+            const float dist = glm::length(delta);
+            if (dist >= diameter) {
+                continue;
+            }
+            const glm::vec2 n = (dist > kEps) ? delta / dist : glm::vec2{1.0f, 0.0f};
+            const float vn = glm::dot(a.v - b.v, n);
+            if (vn <= 0.0f) {
+                continue;
+            }
+            applyBallBallContact(i, j, n, vn);
+            any = true;
+        }
+    }
+    return any;
 }
 
 bool PhysicsWorld::insidePocketThroat(const glm::vec2& p, int pocketIndex) const {
@@ -840,20 +904,23 @@ float PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool
     return jn;
 }
 
-void PhysicsWorld::resolveCushions() {
+void PhysicsWorld::resolveCushions(float predictH) {
     const float r = mConfig.ballRadius;
+    const bool predictive = predictH > 0.0f;
 
     for (int index = 0; index < static_cast<int>(mBalls.size()); ++index) {
         BallBody& ball = mBalls[index];
         if (!ball.active) {
             continue;
         }
+        // 预测模式用步末位置做检测（不写回位置 = 不推挤）；旧模式直接用当前位置。
+        const glm::vec2 p = predictive ? (ball.p + ball.v * predictH) : ball.p;
 
         // 球已进入某个袋喉：它已越过相邻库边，改由牙口圆弧（resolveJaws）约束，
         // 跳过该袋口相邻的两段库边，避免球刚进袋口又被库边“推”回台面。
         int throat = -1;
         for (int pi = 0; pi < static_cast<int>(mPockets.size()); ++pi) {
-            if (insidePocketThroat(ball.p, pi)) {
+            if (insidePocketThroat(p, pi)) {
                 throat = pi;
                 break;
             }
@@ -901,6 +968,9 @@ void PhysicsWorld::resolveCushions() {
             float jt = 0.0f;
             const float jn = applyCushionImpulse(ball, n, jaw, &jt);
             record(contact, vnIn, glm::length(tBefore), jn, jt, jaw);
+            if (predictive) {
+                mPredictDirty = true;
+            }
         };
 
         for (const Segment& seg : mSegments) {
@@ -914,7 +984,7 @@ void PhysicsWorld::resolveCushions() {
             const float lengthSq = glm::dot(ab, ab);
             float rawT = 0.0f;
             if (lengthSq > kEps) {
-                rawT = glm::dot(ball.p - seg.a, ab) / lengthSq;
+                rawT = glm::dot(p - seg.a, ab) / lengthSq;
             }
             // 越过带袋口的端点就是袋牙区域：交给 resolveJaws 的圆弧牙处理，
             // 这样牙口是圆润的软库，而不是一个尖点。
@@ -923,7 +993,7 @@ void PhysicsWorld::resolveCushions() {
             }
             const float t = std::clamp(rawT, 0.0f, 1.0f);
             const glm::vec2 closest = seg.a + ab * t;
-            glm::vec2 delta = ball.p - closest;
+            glm::vec2 delta = p - closest;
             const float dist = glm::length(delta);
             if (dist >= r) {
                 continue;
@@ -940,18 +1010,25 @@ void PhysicsWorld::resolveCushions() {
                     }
                     n = cand;
                 }
-                ball.p = closest + n * r;
+                if (!predictive) {
+                    ball.p = closest + n * r;
+                }
                 respond(n, closest, bevel);
                 continue;
             }
 
             const glm::vec2 n = delta / dist;
-            ball.p = closest + n * r;
+            if (!predictive) {
+                ball.p = closest + n * r;
+            }
             if (bevel) {
                 const float vnIn = -glm::dot(ball.v, n);
                 if (vnIn <= mParams.bevelSoftCatch) {
                     // 慢球只被“托”出斜切面，速度方向不变 → 顺牙帮滑进袋喉。
-                    record(closest, vnIn, 0.0f, 0.0f, 0.0f, true);
+                    // 预测模式不改速度，交给积分后的旧路径处理这个"托出"。
+                    if (!predictive) {
+                        record(closest, vnIn, 0.0f, 0.0f, 0.0f, true);
+                    }
                     continue;
                 }
                 // 高速才软弹，形成撞牙回弹的晃袋。
@@ -963,8 +1040,9 @@ void PhysicsWorld::resolveCushions() {
     }
 }
 
-void PhysicsWorld::resolveJaws(float dt) {
+void PhysicsWorld::resolveJaws(float dt, float predictH) {
     const float r = mConfig.ballRadius;
+    const bool predictive = predictH > 0.0f;
     // 接管速度时同步自转与滚动方向：否则旧的 travel/rollSpeed 会让台布摩擦把球拽回牙上。
     auto setRoll = [&](BallBody& ball, const glm::vec2& dir, float speed) {
         ball.v = dir * speed;
@@ -978,11 +1056,12 @@ void PhysicsWorld::resolveJaws(float dt) {
         if (!ball.active) {
             continue;
         }
+        const glm::vec2 p = predictive ? (ball.p + ball.v * predictH) : ball.p;
 
         // 牙口圆弧：无论球在台面侧还是袋喉侧都参与，于是袋角是圆润的软库而不是尖点；
         // 撞牙后法向软弹、切向被额外吃速度，球会“闷”在牙上（晃袋手感的关键）。
         for (const Jaw& jaw : mJaws) {
-            const glm::vec2 delta = ball.p - jaw.center;
+            const glm::vec2 delta = p - jaw.center;
             const float d = glm::length(delta);
             const float minDist = r + jaw.radius;
             if (d >= minDist) {
@@ -990,7 +1069,9 @@ void PhysicsWorld::resolveJaws(float dt) {
             }
             // 球心与牙心重合时用袋口法向兜底，避免除零。
             const glm::vec2 n = (d > kEps) ? delta / d : mPockets[jaw.pocket].mouthNormal;
-            ball.p = jaw.center + n * minDist;
+            if (!predictive) {
+                ball.p = jaw.center + n * minDist;
+            }
 
             const float vnIn = -glm::dot(ball.v, n);
             if (vnIn > 0.0f) {
@@ -999,13 +1080,16 @@ void PhysicsWorld::resolveJaws(float dt) {
                 const glm::vec2 tBefore = vBefore - n * vnBefore;
                 float jt = 0.0f;
                 const float jn = applyCushionImpulse(ball, n, true, &jt);
+                if (predictive) {
+                    mPredictDirty = true;
+                }
                 // 牙口事件：带牙口序号与袋口序号，供音效/统计/回放区分"撞牙"。
                 if (vnIn > 0.02f) {
                     OutcomeEvent event;
                     event.type = OutcomeEvent::Type::Jaw;
                     event.a = index;
                     event.pocket = jaw.pocket;
-                    event.pos = ball.p - n * r;
+                    event.pos = p - n * r;
                     event.normal = n;
                     event.impact = vnIn;
                     event.tangent = glm::length(tBefore);
@@ -1013,6 +1097,10 @@ void PhysicsWorld::resolveJaws(float dt) {
                     event.jt = jt;
                     pushOutcome(event);
                 }
+            }
+
+            if (predictive) {
+                continue;  // 预测模式不做位置约束/慢球导入，这些留给积分后的旧路径
             }
 
             // 慢球轻碰牙口（且球已在袋喉内）：不做硬反弹，而是把速度改到沿牙面的切向
@@ -1036,6 +1124,10 @@ void PhysicsWorld::resolveJaws(float dt) {
                     }
                 }
             }
+        }
+
+        if (predictive) {
+            continue;  // 漏斗吸引只在积分后执行（非预测路径）
         }
 
         // 袋喉内漏斗吸引：球心越过袋口线后朝袋心轻推，慢球给一个最低内滑速度，
