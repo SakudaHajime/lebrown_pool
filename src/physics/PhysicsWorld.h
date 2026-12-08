@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vector>
 
@@ -93,6 +93,13 @@ struct PhysicsParams {
     // 即使台面矩形判据因数值原因未触发，也判落袋；0 = 关闭。
     float pocketCrossScale = 1.0f;
     float ballRestitution = 0.95f;     // 球-球恢复系数
+    // 球-球切向摩擦（甩球/传旋）：接触点切向相对速度 → 切向冲量 + 角冲量。
+    // μ(v) = mu0 + (mu1 - mu0)·exp(-exp·v)，冲量上限 min(μ·|Jn|, (2/7)·|vt|)。
+    float ballFrictionMu0 = 0.010f;    // 切向摩擦低速度端
+    float ballFrictionMu1 = 0.120f;    // 切向摩擦高速度端
+    float ballFrictionExp = 1.09f;     // 摩擦随速度衰减指数
+    float ballThrowScale = 1.0f;       // 甩球强度整体倍率（0 = 关闭，回退旧手感）
+    float englishSpinSpeed = 2.0f;     // english.x = 1 时接触点侧旋表面速度 (m/s)
     float cushionRestitution = 0.75f;  // 球-库恢复系数（兜底，实际用 cushionRestCurve）
     float stopSpeed = 0.010f;          // 停止速度阈值 (m/s)
     float gravity = 9.81f;

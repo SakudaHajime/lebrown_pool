@@ -684,6 +684,47 @@ void PhysicsWorld::resolveBallBall() {
                 a.v -= n * impulse;
                 b.v += n * impulse;
 
+                // ---- 球-球切向摩擦冲量（甩球 throw / 传旋）----
+                // 接触点切向相对表面速度 = 两球平动切向差 + 侧旋在接触点产生的切向速度差。
+                // 侧旋 ω_y 在接触点（r = ±R·n）产生表面速度 ω_y·(up × n)·R，两球接触点
+                // 方向相反，因此同号侧旋会叠加到相对滑移上。
+                float contactVt = 0.0f;
+                float contactJt = 0.0f;
+                {
+                    const glm::vec2 relV = a.v - b.v;
+                    const glm::vec2 relVt = relV - n * glm::dot(relV, n);
+                    const glm::vec2 sideDir{n.y, -n.x};  // up × n 在 xz 平面
+                    const float sideA = a.english.x * mParams.englishSpinSpeed;
+                    const float sideB = b.english.x * mParams.englishSpinSpeed;
+                    const glm::vec2 vtVec = relVt + sideDir * (sideA + sideB);
+                    contactVt = glm::length(vtVec);
+                    if (contactVt > kEps) {
+                        const float mu = mParams.ballFrictionMu0 +
+                                         (mParams.ballFrictionMu1 - mParams.ballFrictionMu0) *
+                                             std::exp(-mParams.ballFrictionExp * contactVt);
+                        const float maxJt = mu * impulse;             // 每球速度改变量上限
+                        const float stickJt = (2.0f / 7.0f) * contactVt;  // 粘滞上限
+                        const float jt = std::min(maxJt, stickJt) * mParams.ballThrowScale;
+                        if (jt > 0.0f) {
+                            const glm::vec2 tHat = vtVec / contactVt;
+                            contactJt = jt;
+                            a.v -= tHat * jt;
+                            b.v += tHat * jt;
+                            // 角冲量：两球获得同号竖直自转（传旋）。
+                            // Δω_y = -(5/2)·(J_t/(mR))·(n×t)_y，再换算回 english 标度。
+                            // (n × t)_y（xz 平面，y 轴向上）= nz·tx − nx·tz
+                            const float crossY = n.y * tHat.x - n.x * tHat.y;
+                            const float dOmegaY =
+                                -(5.0f / 2.0f) * (jt / mConfig.ballRadius) * crossY;
+                            const float dEnglish =
+                                dOmegaY * mConfig.ballRadius /
+                                std::max(mParams.englishSpinSpeed, 0.1f);
+                            a.english.x = std::clamp(a.english.x + dEnglish, -1.0f, 1.0f);
+                            b.english.x = std::clamp(b.english.x + dEnglish, -1.0f, 1.0f);
+                        }
+                    }
+                }
+
                 // 高低塞：碰球后把自转参考轴对齐到碰后速度方向，自转量按投影保留。
                 // 跟进/缩杆随后由滑移摩擦自然产生，这里不再额外施加冲量（避免双重施加）。
                 if (cue) {
@@ -697,9 +738,6 @@ void PhysicsWorld::resolveBallBall() {
 
                 // 碰撞事件（供音频/统计）：法向相对速度作为强度，切向相对速度一并记录。
                 if (vn > 0.02f) {
-                    const glm::vec2 vRel = a.v - b.v;
-                    const float vnPost = glm::dot(vRel, n);
-                    const glm::vec2 vtVec = vRel - n * vnPost;
                     OutcomeEvent event;
                     event.type = OutcomeEvent::Type::BallBall;
                     event.a = i;
@@ -707,8 +745,9 @@ void PhysicsWorld::resolveBallBall() {
                     event.pos = a.p + n * mConfig.ballRadius;
                     event.normal = n;
                     event.impact = vn;
-                    event.tangent = glm::length(vtVec);
+                    event.tangent = contactVt;
                     event.jn = impulse;
+                    event.jt = contactJt;
                     event.energyIn = 0.5f * kBallMass * vn * vn;
                     pushOutcome(event);
                 }

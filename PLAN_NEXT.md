@@ -818,3 +818,12 @@ struct ShotSettlement {
 - 袋口第二判据：pocketCrossScale（袋心+半径交叉校验），静止球豁免、运动球兜底、可关闭。
 - 新增物理数值回归测试 	ests/test_physics_v2.cpp（5 cases），pool_tests 43/355 全过。
 - 后续：P1a（球-球切向冲量）→ P2（预测解算）→ P4（落袋动画）。
+---
+
+## 26. 物理升级 P1a 完成（2026-12-08）
+
+- 球-球切向摩擦冲量（甩球 throw）+ 角冲量（传旋）：esolveBallBall 加入接触点切向滑移求解；
+  μ(v) 速度相关摩擦、切向冲量钳制、两球同号竖直自转；母球侧塞被消耗、目标球获得自转。
+- 新增可调参数：allFrictionMu0/Mu1/Exp、allThrowScale（0 = 关闭）、englishSpinSpeed。
+- Outcome 事件流补充 	angent/jt 字段；新增 	ests/test_physics_throw.cpp（2 cases）。
+- pool_tests 45 cases / 372 assertions 全过；下一步 P2（预测步末 + 提前解算）。
