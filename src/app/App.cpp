@@ -500,6 +500,36 @@ bool App::init() {
         LOGI("调试: 模拟连杆序列 %zu 杆", mDebugBreakSeq.size());
     }
 
+    // 调试：自动摆球 + 出杆，用于落袋动画的截图/回归观察。
+    //   LOCAL_POOL_DEBUG_SHOT="x,z,dirDeg,speed[,pocket]"
+    //   LOCAL_POOL_DEBUG_CAM=1      袋口特写相机
+    //   LOCAL_POOL_ANIM_SLOWMO=0.05 只放慢落袋动画（不影响物理），便于逐帧截图
+    if (const char* debugShot = std::getenv("LOCAL_POOL_DEBUG_SHOT")) {
+        float x = 0.0f;
+        float z = 0.0f;
+        float dirDeg = 90.0f;
+        float speed = 6.0f;
+        int pocket = -1;
+        const int parsed = std::sscanf(debugShot, "%f,%f,%f,%f,%d", &x, &z, &dirDeg, &speed,
+                                       &pocket);
+        if (parsed >= 4) {
+            mDebugShotPending = true;
+            mDebugShotDelay = 1.6f;
+            mDebugShotPos = glm::vec2{x, z};
+            mDebugShotDirDeg = dirDeg;
+            mDebugShotSpeed = speed;
+            mDebugShotPocket = pocket;
+            if (const char* cam = std::getenv("LOCAL_POOL_DEBUG_CAM")) {
+                mDebugCamPocket = (std::atoi(cam) != 0);
+            }
+            if (const char* slow = std::getenv("LOCAL_POOL_ANIM_SLOWMO")) {
+                mAnimSlowMo = std::clamp(static_cast<float>(std::atof(slow)), 0.01f, 10.0f);
+            }
+            LOGI("调试: 自动出杆 (%.3f, %.3f) %.0f° %.2f m/s，袋口 %d，动画倍速 %.3f", x, z,
+                 dirDeg, speed, pocket, mAnimSlowMo);
+        }
+    }
+
     LOGI("初始化完成");
     return true;
 }
@@ -844,10 +874,25 @@ void App::frame() {
     }
     mPhysicsTicks += steps;
     if (mScreen != ScreenState::Paused) {
-        mPocketAnim.advance(static_cast<float>(dt));
+        mPocketAnim.advance(static_cast<float>(dt) * mAnimSlowMo);
     }
 
     if (mSceneReady && mScreen == ScreenState::Playing) {
+        // 调试探针：延迟一段时间后把母球摆到指定位置并自动出杆。
+        if (mDebugShotPending && !mDebugShotFired && !mIntroActive) {
+            mDebugShotDelay -= static_cast<float>(dt);
+            if (mDebugShotDelay <= 0.0f && mPhysics.allStopped()) {
+                const int cue = mPhysics.cueIndex();
+                if (cue >= 0) {
+                    mPhysics.applyBallState(cue, mDebugShotPos, true);
+                    mCallPanel = CallPanelMode::None;
+                    if (strikeBall(mDebugShotDirDeg, mDebugShotSpeed, glm::vec2{0.0f}, 0.0f)) {
+                        mDebugShotFired = true;
+                        mDebugShotPending = false;
+                    }
+                }
+            }
+        }
         updateSfx();
 
         // 滚动声：跟随场上最快球速，停止时淡出。
@@ -976,6 +1021,18 @@ void App::frame() {
         } else {
             // 瞄准：母球永远在画面正中。
             mCamera.setTarget(cueCenter);
+        }
+        // 袋口特写探针：把镜头固定在指定袋口内侧，便于观察落袋动画。
+        // 每帧重新设置：击球过场（updateShotIntro）会在帧前改写 yaw，必须在它之后再锁一次。
+        if (mDebugCamPocket && mDebugShotPocket >= 0 &&
+            mDebugShotPocket < mPhysics.pocketCount()) {
+            const PhysicsWorld::Pocket& pocket = mPhysics.pockets()[mDebugShotPocket];
+            mCamera.setTarget(glm::vec3{pocket.center.x, 0.02f, pocket.center.y});
+            mCamera.resetOrientation();
+            const float yaw = std::atan2(-pocket.mouthNormal.x, -pocket.mouthNormal.y);
+            mCamera.orbit(yaw - (-0.65f), 0.62f - 0.72f);
+            mCamera.setMinDistance(0.35f);
+            mCamera.frame(0.48f);
         }
         if (mFollowTimer > 0.0) {
             mFollowTimer = std::max(0.0, mFollowTimer - dt);
@@ -1416,15 +1473,24 @@ bool App::strikeBall(float dirDeg, float speed, const glm::vec2& spin, float til
 
 void App::updateSfx() {
     // 落袋动画登记：与音效解耦（静音 / 无音频设备时也要有动画）。
+    // 动画需要袋口支撑线来区分"还在台呢上"和"已经越过袋口"：物理袋口已经暴露了
+    // mouthMid / mouthNormal / mouthOffset，这里原样传给表现层，避免动画自己猜袋口位置。
     for (const OutcomeEvent& event : mPhysics.events()) {
         if (event.type != OutcomeEvent::Type::Potted || event.a < 0 ||
             event.a >= static_cast<int>(mPhysics.balls().size())) {
             continue;
         }
-        const glm::vec2 pocketCenter =
-            (event.pocket >= 0) ? mPhysics.pocketCenter(event.pocket) : event.pos;
-        mPocketAnim.add(event.a, event.pos, pocketCenter, event.impact,
-                        mPhysics.balls()[event.a].number);
+        glm::vec2 pocketCenter = event.pos;
+        glm::vec2 supportPoint = event.pos;
+        glm::vec2 supportNormal{0.0f, 0.0f};
+        if (event.pocket >= 0 && event.pocket < mPhysics.pocketCount()) {
+            const PhysicsWorld::Pocket& pocket = mPhysics.pockets()[event.pocket];
+            pocketCenter = pocket.center;
+            supportNormal = pocket.mouthNormal;
+            supportPoint = pocket.mouthMid + supportNormal * pocket.mouthOffset;
+        }
+        mPocketAnim.add(event.a, event.pos, pocketCenter, supportPoint, supportNormal,
+                        event.impact, mPhysics.balls()[event.a].number);
     }
     if (!mSfxReady) {
         mPhysics.clearEvents();
@@ -4741,7 +4807,7 @@ void App::drawMatchHud() {
         const ImVec2 box0{cx - w * 0.5f, cy - h * 0.5f};
         const ImVec2 box1{cx + w * 0.5f, cy + h * 0.5f};
         draw->AddRectFilled(box0, box1, IM_COL32(18, 22, 30, 240), 12.0f);
-        draw->AddRect(box0, box1, IM_COL32(238, 184, 70, 235), 12.0f, 2.0f);
+        draw->AddRect(box0, box1, IM_COL32(238, 184, 70, 235), 12.0f, 0, 2.0f);
         drawTextCentered(draw, ImVec2{cx, box0.y + 34.0f}, IM_COL32(238, 240, 246, 245),
                          (mNet.role() == net::Session::Role::Host)
                              ? u8"对手断线，台面已锁定"
@@ -5267,7 +5333,7 @@ void App::drawCallPanel() {
 
     // 台呢面。
     draw->AddRectFilled(tl, br, tintU32(mClothColor, 255), 4.0f);
-    draw->AddRect(tl, br, IM_COL32(10, 14, 18, 255), 4.0f, 2.0f);
+    draw->AddRect(tl, br, IM_COL32(10, 14, 18, 255), 4.0f, 0, 2.0f);
 
     // 开球线 / 开球区：2D 面板任何模式都画出开球线；
     // 摆球或“线后自由球”时再高亮线后区域（斯诺克为 D 区）。

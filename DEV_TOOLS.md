@@ -74,8 +74,9 @@
 
 | 工具 / 机制 | 说明 |
 |---|---|
-| `pool_tests.exe`（doctest） | 规则 + 物理回归测试：38 test cases / 297 assertions；可用 `ctest` 运行 |
+| `pool_tests.exe`（doctest） | 规则 + 物理回归测试：53 test cases / 30 万+ assertions；可用 `ctest` 运行 |
 | `LOCAL_POOL_*` 环境变量 | 本地调试钩子：`LOCAL_POOL_AUTOSTART`（自动进入练习/斯诺克）、`LOCAL_POOL_HIDE_UI`（隐藏 HUD 便于截图）、`LOCAL_POOL_DEBUG_BREAK`（调试开球序列）、`LOCAL_POOL_VENUE`（预览三维球室）、`BALL_*` 等 |
+| 落袋动画探针 | `LOCAL_POOL_DEBUG_SHOT="x,z,dirDeg,speed[,pocket]"` 自动摆母球并出杆；`LOCAL_POOL_DEBUG_CAM=1` 锁定袋口特写相机；`LOCAL_POOL_ANIM_SLOWMO=0.03` 只放慢落袋动画（不影响物理），配合 `LOCAL_POOL_HIDE_UI=1` 可逐帧截图 |
 | 截图探针 | 开发期用 PowerShell + .NET `System.Drawing`（`CopyFromScreen`）抓帧、`PostMessage` 注入按键；相关临时脚本已删除，**不入库** |
 | 日志 | `build/bin/lebrownpool.log` |
 

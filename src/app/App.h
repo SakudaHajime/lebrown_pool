@@ -241,6 +241,18 @@ private:
     PocketAnimator mPocketAnim;
     float mShotDirDeg = 0.0f;
 
+    // 开发探针（仅 LOCAL_POOL_DEBUG_SHOT 等环境变量开启时生效）：
+    // 自动摆球 + 出杆 + 袋口特写相机，用于落袋动画的截图/回归观察。
+    bool mDebugShotPending = false;
+    bool mDebugShotFired = false;
+    float mDebugShotDelay = 0.0f;
+    glm::vec2 mDebugShotPos{0.0f};
+    float mDebugShotDirDeg = 0.0f;
+    float mDebugShotSpeed = 6.0f;
+    int mDebugShotPocket = -1;
+    bool mDebugCamPocket = false;
+    float mAnimSlowMo = 1.0f;
+
     // M3 操作与音频状态。
     SfxSystem mSfx;
     bool mSfxReady = false;
