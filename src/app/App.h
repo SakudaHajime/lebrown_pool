@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <deque>
 #include <memory>
@@ -11,6 +11,7 @@
 #include "game/TableConfig.h"
 #include "game/rules/ModeRules.h"
 #include "net/NetSession.h"
+#include "game/PocketAnimator.h"
 #include "physics/PhysicsWorld.h"
 #include "platform/DisplaySettings.h"
 #include "platform/Input.h"
@@ -236,6 +237,8 @@ private:
 
     // M2 物理：真实球体状态；渲染时把活动球同步回 mSceneBalls。
     PhysicsWorld mPhysics;
+    // 落袋动画（纯表现层）：物理只发 Potted 事件，这里负责球向袋心滑入 + 竖直下落。
+    PocketAnimator mPocketAnim;
     float mShotDirDeg = 0.0f;
 
     // M3 操作与音频状态。

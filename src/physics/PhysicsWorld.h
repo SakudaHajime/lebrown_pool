@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <vector>
 
@@ -246,4 +246,5 @@ private:
     // 预测模式下的"是否施加了冲量"标记：由 resolveCushions/resolveJaws 置位。
     bool mPredictDirty = false;
     std::vector<int> mLineSide;  // 每颗球相对开球线的上一侧（+1 越过线，-1 未过线）
+    std::vector<unsigned char> mThroatFlag;  // 每颗球本杆是否已进入过袋喉（PocketEnter 事件去重）
 };

@@ -837,3 +837,13 @@ struct ShotSettlement {
 - 新增压力测试 	ests/test_physics_predictive.cpp（开球堆叠 / 高速撞库不穿透、不注入能量）
   与性能基线 	ests/test_physics_perf.cpp（16 球开球 0.0032 ms/步）。
 - pool_tests 48 cases / 308,540 assertions 全过；练习/斯诺克冒烟正常。下一步 P4（落袋动画 + 平面约束渲染）。
+---
+
+## 28. 物理升级 P4 完成（2026-12-08）
+
+- 物理层新增 PocketEnter 事件（球进入袋喉，一次/杆）；
+- 新增 PocketAnimator（纯表现层）：落袋后球向袋心滑入 + 竖直下落（progress² 曲线，0.18~0.30s），
+  InPocket 后不再绘制；BallSpec.height 仅渲染用，球心 y = R + height，阴影离台后隐藏；
+- 联机快照仍只同步 x/z/active，动画纯本地，协议不变；
+- 新增 	ests/test_pocket_animator.cpp（3 cases）；pool_tests 51 cases / 308,569 assertions 全过。
+- 下一步：P3（库边模型接口 + Han）/ P1b（3D ω）/ P3b（Stronge）。

@@ -1464,6 +1464,10 @@ void SceneRenderer::draw(const std::vector<BallSpec>& balls, const glm::mat4& vi
         mShader.setFloat("uAlpha", 0.30f);
         mShader.setInt("uUnlit", 1);
         for (const BallSpec& ball : balls) {
+            // 落袋下落的球不再画台面阴影（阴影仍贴台呢，但球已离开台面）。
+            if (ball.height < -0.002f) {
+                continue;
+            }
             const float shadowScale = mBallRadius * 1.25f;
             glm::mat4 model = glm::translate(glm::mat4{1.0f},
                                              glm::vec3{ball.position.x, 0.002f, ball.position.y});
@@ -1572,7 +1576,7 @@ void SceneRenderer::draw(const std::vector<BallSpec>& balls, const glm::mat4& vi
         const bool useBallTextures = (mKind == TableKind::Pool);
         for (const BallSpec& ball : balls) {
             glm::mat4 model = glm::translate(glm::mat4{1.0f},
-                                             glm::vec3{ball.position.x, mBallRadius, ball.position.y});
+                                             glm::vec3{ball.position.x, mBallRadius + ball.height, ball.position.y});
             // 先按物理累积朝向自转，再缩放到球半径；否则贴图/号码不会随滚动变化。
             model *= glm::mat4_cast(ball.orientation);
             model = glm::scale(model, glm::vec3{mBallRadius});

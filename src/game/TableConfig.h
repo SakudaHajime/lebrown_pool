@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <cstdint>
 #include <vector>
@@ -80,6 +80,8 @@ struct BallSpec {
     glm::vec3 color{1.0f};
     glm::vec2 position{0.0f, 0.0f};  // 台面局部坐标（原点在台面中心，X 长轴，Z 短轴）
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};  // 球体自身朝向（用于滚动旋转表现）
+    // 仅渲染用：落袋动画的视觉高度（<=0 表示掉到台面以下）。物理/联机快照不使用该字段。
+    float height = 0.0f;
 };
 
 TableConfig makeTableConfig(GameMode mode, PocketTolerance tolerance);

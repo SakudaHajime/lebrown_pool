@@ -84,6 +84,7 @@ void PhysicsWorld::reset(const TableConfig& config, const std::vector<BallSpec>&
     mShotClock = 0.0;
     mSubstep = 0;
     mLineSide.clear();
+    mThroatFlag.clear();
     buildColliders();
 }
 
@@ -271,6 +272,7 @@ bool PhysicsWorld::strikeCue(const glm::vec2& dir, float speed, const glm::vec2&
     {
         const float lineX = -mConfig.playLength * 0.5f + mConfig.playLength * 0.25f;
         mLineSide.assign(mBalls.size(), -1);
+        mThroatFlag.assign(mBalls.size(), 0);
         for (int i = 0; i < static_cast<int>(mBalls.size()); ++i) {
             mLineSide[i] = (mBalls[i].p.x > lineX) ? 1 : -1;
         }
@@ -1191,6 +1193,32 @@ bool PhysicsWorld::capturePockets() {
         BallBody& ball = mBalls[index];
         if (!ball.active) {
             continue;
+        }
+
+        // PocketEnter 事件：球在本杆第一次进入某袋的袋喉（越过袋口支撑线）时发一次，
+        // 供落袋动画/音效提前预判；球从袋喉弹回台面后允许再次触发。
+        {
+            int throatNow = -1;
+            for (int pi = 0; pi < static_cast<int>(mPockets.size()); ++pi) {
+                if (insidePocketThroat(ball.p, pi)) {
+                    throatNow = pi;
+                    break;
+                }
+            }
+            if (index < static_cast<int>(mThroatFlag.size())) {
+                if (throatNow >= 0 && mThroatFlag[static_cast<std::size_t>(index)] == 0) {
+                    mThroatFlag[static_cast<std::size_t>(index)] = 1;
+                    OutcomeEvent enter;
+                    enter.type = OutcomeEvent::Type::PocketEnter;
+                    enter.a = index;
+                    enter.pocket = throatNow;
+                    enter.pos = ball.p;
+                    enter.impact = glm::length(ball.v);
+                    pushOutcome(enter);
+                } else if (throatNow < 0) {
+                    mThroatFlag[static_cast<std::size_t>(index)] = 0;
+                }
+            }
         }
 
         bool potted = false;

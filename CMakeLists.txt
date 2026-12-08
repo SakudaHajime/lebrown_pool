@@ -81,8 +81,10 @@ add_executable(pool_tests
     tests/test_physics_throw.cpp
     tests/test_physics_predictive.cpp
     tests/test_physics_perf.cpp
+    tests/test_pocket_animator.cpp
     src/game/rules/ModeRules.cpp
     src/game/TableConfig.cpp
+    src/game/PocketAnimator.cpp
     src/physics/PhysicsWorld.cpp
 )
 target_include_directories(pool_tests PRIVATE src)

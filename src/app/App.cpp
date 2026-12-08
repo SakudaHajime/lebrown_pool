@@ -1,4 +1,4 @@
-#include "app/App.h"
+﻿#include "app/App.h"
 
 #include <algorithm>
 #include <cmath>
@@ -843,6 +843,9 @@ void App::frame() {
         mPhysics.step(mFixed.stepSeconds());
     }
     mPhysicsTicks += steps;
+    if (mScreen != ScreenState::Paused) {
+        mPocketAnim.advance(static_cast<float>(dt));
+    }
 
     if (mSceneReady && mScreen == ScreenState::Playing) {
         updateSfx();
@@ -915,12 +918,19 @@ void App::frame() {
             mBallOrientation[i] = glm::normalize(delta * mBallOrientation[i]);
         }
 
-        // 物理世界是唯一真值，渲染列表只取仍在台面上的球。
+        // 物理世界是唯一真值；渲染列表额外包含"正在落袋动画"的球（带视觉高度）。
         mSceneBalls.clear();
         for (size_t i = 0; i < physicsBalls.size(); ++i) {
             const BallBody& ball = physicsBalls[i];
+            const int ballIndex = static_cast<int>(i);
             if (ball.active) {
                 mSceneBalls.push_back({ball.number, ball.color, ball.p, mBallOrientation[i]});
+            } else if (mPocketAnim.visible(ballIndex)) {
+                // 落袋动画：位置向袋心插值、高度由动画给出（球心 y = R + height）。
+                BallSpec spec{ball.number, ball.color, mPocketAnim.position(ballIndex),
+                              mBallOrientation[i]};
+                spec.height = mPocketAnim.height(ballIndex);
+                mSceneBalls.push_back(spec);
             }
         }
 
@@ -1405,6 +1415,17 @@ bool App::strikeBall(float dirDeg, float speed, const glm::vec2& spin, float til
 }
 
 void App::updateSfx() {
+    // 落袋动画登记：与音效解耦（静音 / 无音频设备时也要有动画）。
+    for (const OutcomeEvent& event : mPhysics.events()) {
+        if (event.type != OutcomeEvent::Type::Potted || event.a < 0 ||
+            event.a >= static_cast<int>(mPhysics.balls().size())) {
+            continue;
+        }
+        const glm::vec2 pocketCenter =
+            (event.pocket >= 0) ? mPhysics.pocketCenter(event.pocket) : event.pos;
+        mPocketAnim.add(event.a, event.pos, pocketCenter, event.impact,
+                        mPhysics.balls()[event.a].number);
+    }
     if (!mSfxReady) {
         mPhysics.clearEvents();
         return;
@@ -1819,6 +1840,13 @@ void App::rebuildScene(bool resetTurn) {
     mScene.rebuildTable(mTableConfig);
     mScene.setClothType(mRoom.clothType);
     mPhysics.reset(mTableConfig, mSceneBalls);
+    // 落袋动画：换台/重摆时清空，并按当前台型球半径更新参数。
+    mPocketAnim.clear();
+    {
+        PocketAnimator::Params animParams = mPocketAnim.params();
+        animParams.radius = mTableConfig.ballRadius;
+        mPocketAnim.setParams(animParams);
+    }
     // 换台/重新摆球后旧的球位序列失效，回放历史一并清空。
     mReplayPlaying = false;
     mReplayRecordingActive = false;
