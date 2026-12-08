@@ -70,6 +70,7 @@ installer/      NSIS 安装包脚本
 - [PLAN.md](PLAN.md) —— 项目规划与功能清单
 - [PLAN_NEXT.md](PLAN_NEXT.md) —— 分批次实施记录（最新进度）
 - [PHYSICS_COMPARE.md](PHYSICS_COMPARE.md) —— 物理参数/手感对比报告
+- [PLAN_PHYSICS_V2.md](PLAN_PHYSICS_V2.md) —— 物理/渲染升级施工计划（V2）
 - [DEV_TOOLS.md](DEV_TOOLS.md) —— **开发工具信息揭露**（人员、工具链、库、调试钩子、素材使用范围）
 
 ## 资产与合规
