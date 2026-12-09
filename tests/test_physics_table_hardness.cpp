@@ -91,6 +91,7 @@ TEST_CASE("台面接触: 左右塞弧线方向与旧模型一致") {
         PhysicsWorld world;
         world.reset(config, rack);
         world.params().tableHardness = 0.55f;
+        world.params().cueSquirtGain = 0.0f;  // 隔离 squirt，单测台面侧旋弧线方向
         const int cueIndex = world.cueIndex();
         REQUIRE(cueIndex >= 0);
         REQUIRE(world.strikeCue(glm::vec2{1.0f, 0.0f}, 2.0f, glm::vec2{englishX, 0.0f}));

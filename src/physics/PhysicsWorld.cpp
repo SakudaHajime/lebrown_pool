@@ -388,9 +388,23 @@ bool PhysicsWorld::strikeCue(const glm::vec2& dir, float speed, const glm::vec2&
     const float sinT = std::sin(phi);
 
     BallBody& ball = mBalls[cue];
+    glm::vec2 strikeDir = dir / len;
+    // Phase 4：加塞 squirt（Cross 2008 端质量模型）。右塞向左偏，左塞向右偏。
+    if (mParams.cueSquirtGain > 0.0f && std::fabs(eng.x) > 1e-3f) {
+        const float bRatio = std::fabs(eng.x) * 0.5f;
+        const float massRatio = mParams.cueBallMass / std::max(mParams.cueEndMass, 1.0f);
+        const float magnitude =
+            bRatio * massRatio * mParams.cueSquirtGain * (1.0f + 0.6f * sinT);
+        const float angle = -std::copysign(magnitude, eng.x);
+        const float c = std::cos(angle);
+        const float s = std::sin(angle);
+        strikeDir = glm::vec2{strikeDir.x * c - strikeDir.y * s,
+                              strikeDir.x * s + strikeDir.y * c};
+    }
+
     const float v0 = speed * cosT;
-    ball.v = (dir / len) * v0;
-    ball.travel = dir / len;
+    ball.v = strikeDir * v0;
+    ball.travel = strikeDir;
     ball.english = eng;
     // 杆头偏移 h 决定初始自转：ωR = 2.5 · (h/R) · v；
     // 扎杆的向下击打额外产生前旋（“弹杆”感）。
@@ -400,7 +414,8 @@ bool PhysicsWorld::strikeCue(const glm::vec2& dir, float speed, const glm::vec2&
     if (sinT > 0.0f) {
         ball.english.x = std::clamp(eng.x * (1.0f + 0.8f * sinT), -0.95f, 0.95f);
     }
-    // Phase 1：出杆后立即把旧标量镜像成 omega，便于测试/诊断在首个子步前读到一致状态。
+    // Phase 4：输入仍是标定后的角速度映射（保持旧 english/rollSpeed 手感），
+    // 但出杆后立即生成完整 3D omega；真实杆头接触点冲量模型留到后续清理。
     ball.omega = omegaFromLegacy(ball, mConfig.ballRadius, mParams.englishSpinSpeed);
     return true;
 }

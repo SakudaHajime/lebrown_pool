@@ -580,6 +580,14 @@ omega = rollAxis * (rollSpeed / R) +
   - 击球后 `v_y=0`（平面约束）；
   - 旧 `english/rollSpeed` 输入仍能映射到合理 ω。
 
+**Phase 4 实施记录（2026-12-09）**：
+
+- `strikeCue()` 接入 ACavendish squirt 端质量模型：`cueBallMass/cueEndMass/cueSquirtGain` 生效；
+- 右塞向左偏、左塞向右偏；实测 0.6 塞约 ±1.51°，与 ACavendish 基准一致；
+- 出杆后立即生成 3D `omega`（滚动轴 + 竖直侧旋），`v_y` 仍为 0；
+- squirt 两个测试转正；当前 `pool_tests`：**81 passed / 4 skipped**（只剩袋口规范 Phase 5）；
+- 说明：本轮保留“标定后的 english/rollSpeed → ω”映射，未替换成真实杆头接触点冲量；这样不破坏现有高低塞/扎杆手感，真实接触点模型留到后续调参阶段。
+
 ### Phase 5：表现/联机/回放（2–3 天）
 
 - `App` 用 `ball.orientation` 渲染，删除 `mBallOrientation` 的标量积分；

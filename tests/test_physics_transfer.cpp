@@ -96,8 +96,7 @@ TEST_CASE("物理-传旋: 跟杆给目标球前旋、缩杆给后旋") {
     CHECK(std::fabs(draw) < 0.25f);
 }
 
-TEST_CASE("物理-击球: 加塞产生反向 squirt 偏转" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("物理-击球: 加塞产生反向 squirt 偏转") {
     TableConfig config = makeTableConfig(GameMode::ChineseEightBall, PocketTolerance::Standard);
     const auto rack = rackBalls(config, 15, 0);
 

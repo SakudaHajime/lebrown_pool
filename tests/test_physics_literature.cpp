@@ -183,8 +183,7 @@ TEST_CASE("文献: 侧塞碰库后产生旋转变化（碰库生旋）") {
     CHECK(std::fabs(delta) > 0.2f);
 }
 
-TEST_CASE("文献: squirt 端质量模型（线性且量级 2–4°）" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("文献: squirt 端质量模型（线性且量级 2–4°）") {
     TableConfig config = makePoolConfig();
     const auto rack = rackBalls(config, 15, 0);
 
