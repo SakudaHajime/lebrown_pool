@@ -439,13 +439,11 @@ bool App::init() {
             if (autoStartValue.find(":snooker") != std::string::npos) {
                 mRoom.mode = GameMode::Snooker;
                 mRoom.clothType = ClothType::Simonis920;
-                mRoom.clothFriction = defaultClothFriction(mRoom.clothType);
             } else if (autoStartValue.find(":nine") != std::string::npos) {
                 mRoom.mode = GameMode::NineBall;
             } else if (autoStartValue.find(":carom") != std::string::npos) {
                 mRoom.mode = GameMode::FourBallCarom;
                 mRoom.clothType = ClothType::Rhino;
-                mRoom.clothFriction = defaultClothFriction(mRoom.clothType);
             }
             mPracticeConfig = true;
             mIsGuest = false;
@@ -596,6 +594,10 @@ void App::loadConfig() {
     }
     std::snprintf(mNicknameBuf, sizeof(mNicknameBuf), "%s", mNickname.c_str());
 
+    // 房间台面硬度（Phase 5）：其它房间参数尚未持久化，这里先保存这一项。
+    mRoom.tableHardness =
+        std::clamp(mConfig.getFloat("room.table_hardness", 0.55f), 0.0f, 1.0f);
+
     mKeys.load(mConfig);
     loadBreakStats();
     mPending = mSettings;
@@ -613,6 +615,7 @@ void App::saveConfig() {
     mConfig.set("table.cloth_color", cloth);
     mConfig.setFloat("audio.master", mAudioVolume);
     mConfig.set("player.nickname", mNickname);
+    mConfig.setFloat("room.table_hardness", mRoom.tableHardness);
     mConfig.setFloat("input.look_sensitivity", mLookSensitivity);
     mConfig.setFloat("input.look_sensitivity_y", mLookSensitivityY);
     mConfig.setBool("input.invert_x", mInvertLookX);
@@ -804,7 +807,6 @@ void App::frame() {
             mRoom.tolerance =
                 static_cast<PocketTolerance>(std::clamp(mNet.hostTolerance(), 0, 1));
             mRoom.clothType = defaultClothForMode(mRoom.mode);
-            mRoom.clothFriction = defaultClothFriction(mRoom.clothType);
             LOGI("已加入主机房间: %s（%s）", mRoom.name.c_str(), gameModeName(mRoom.mode));
             requestScreen(ScreenState::RoomConfig);
         } else if (mNet.state() == net::Session::State::Failed) {
@@ -942,25 +944,13 @@ void App::frame() {
             mBroadcastElapsed += static_cast<float>(dt);
         }
 
-        // 球体自转：物理层只给角速度大小 spin 与滚动方向 travel，这里推出世界轴
-        // （ω = 台面向上 × v / R）并逐帧四元数累乘，球面贴图才会随真实滚动转动。
+        // Phase 5：球面朝向直接取物理层的 3D 四元数，不再由 spin/travel 在 App 里累乘。
         const std::vector<BallBody>& physicsBalls = mPhysics.balls();
         if (mBallOrientation.size() != physicsBalls.size()) {
             mBallOrientation.assign(physicsBalls.size(), glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
         }
         for (size_t i = 0; i < physicsBalls.size(); ++i) {
-            const BallBody& ball = physicsBalls[i];
-            if (!ball.active) {
-                continue;
-            }
-            const float travelLen = glm::length(ball.travel);
-            if (travelLen < 1e-4f || std::fabs(ball.spin) < 1e-4f) {
-                continue;
-            }
-            const glm::vec3 axis{ball.travel.y / travelLen, 0.0f, -ball.travel.x / travelLen};
-            const glm::quat delta =
-                glm::angleAxis(ball.spin * static_cast<float>(dt), axis);
-            mBallOrientation[i] = glm::normalize(delta * mBallOrientation[i]);
+            mBallOrientation[i] = physicsBalls[i].orientation;
         }
 
         // 物理世界是唯一真值；渲染列表额外包含"正在落袋动画"的球（带视觉高度）。
@@ -1926,7 +1916,7 @@ void App::rebuildScene(bool resetTurn) {
     {
         PhysicsParams& params = mPhysics.params();
         params.tableHardness = mTableConfig.tableHardness;
-        // 台呢摩擦：非负倍率；为 0 时球几乎不停，给极小下限保证能结算。
+        // 台布摩擦：非负倍率；为 0 时球几乎不停，给极小下限保证能结算。
         const float friction = std::max(0.0f, mRoom.clothFriction);
         params.slideScale = std::max(params.slideScale * friction, 1e-4f);
         params.rollScale = std::max(params.rollScale * friction, 1e-4f);
@@ -3055,6 +3045,7 @@ void App::sendMatchStart() {
     writer.boolean(mRoom.aimAssist);
     writer.u8(static_cast<uint8_t>(mRoom.clothType));
     writer.f32(mRoom.clothFriction);
+    writer.f32(mRoom.tableHardness);
     writer.f32(mRoom.cushionBounce);
     writer.f32(mRoom.cushionDamping);
     writer.f32(mRoom.cushionGrip);
@@ -3659,6 +3650,7 @@ void App::handleNetGame() {
                 bool aimAssist = true;
                 uint8_t cloth = 0;
                 float friction = 1.0f;
+                float tableHardness = 0.55f;
                 float bounce = 1.0f;
                 float damping = 1.0f;
                 float grip = 1.0f;
@@ -3674,7 +3666,8 @@ void App::handleNetGame() {
                 if (!reader.u8(mode) || !reader.u8(tolerance) || !reader.u8(reds) ||
                     !reader.u8(callPolicy) || !reader.u8(bestOf) || !reader.u16(turnSeconds) ||
                     !reader.boolean(aimAssist) || !reader.u8(cloth) || !reader.f32(friction) ||
-                    !reader.f32(bounce) || !reader.f32(damping) || !reader.f32(grip) ||
+                    !reader.f32(tableHardness) || !reader.f32(bounce) ||
+                    !reader.f32(damping) || !reader.f32(grip) ||
                     !reader.f32(ballWear) || !reader.f32(ballGloss) ||
                     !reader.f32(ballAbsorb) || !reader.u8(carom) ||
                     !reader.boolean(threeFoul) || !reader.str(name, 63) ||
@@ -3697,6 +3690,7 @@ void App::handleNetGame() {
                 mRoom.aimAssist = aimAssist;
                 mRoom.clothType = static_cast<ClothType>(std::min<uint8_t>(cloth, 2));
                 mRoom.clothFriction = std::max(0.0f, friction);
+                mRoom.tableHardness = std::clamp(tableHardness, 0.0f, 1.0f);
                 mRoom.cushionBounce = std::max(0.0f, bounce);
                 mRoom.cushionDamping = std::max(0.0f, damping);
                 mRoom.cushionGrip = std::max(0.0f, grip);
@@ -4197,9 +4191,8 @@ void App::drawRoomConfig() {
         if (mRoom.mode != GameMode::ChineseEightBall) {
             mRoom.callPolicy = CallPolicy::None;
         }
-        // 玩法切换后把台呢类型与摩擦系数重置为该玩法默认值。
+        // 玩法切换只重置台布视觉默认值；台布摩擦/台面硬度由玩家自己控制。
         mRoom.clothType = defaultClothForMode(mRoom.mode);
-        mRoom.clothFriction = defaultClothFriction(mRoom.clothType);
     }
 
     const TableConfig preview = makeTableConfig(mRoom.mode, mRoom.tolerance);
@@ -4276,20 +4269,24 @@ void App::drawRoomConfig() {
     }
 
     {
+        // 台布类型只决定颜色/图案（视觉），不参与物理；物理台布参数是下面的摩擦/硬度。
         const char* clothNames[3] = {clothTypeName(ClothType::Tapete),
                                      clothTypeName(ClothType::Simonis920),
                                      clothTypeName(ClothType::Rhino)};
         ImGui::SetNextItemWidth(220.0f);
         int clothIndex = static_cast<int>(mRoom.clothType);
-        if (ImGui::Combo(u8"台呢类型", &clothIndex, clothNames, 3)) {
+        if (ImGui::Combo(u8"台布颜色/图案", &clothIndex, clothNames, 3)) {
             mRoom.clothType = static_cast<ClothType>(clothIndex);
-            mRoom.clothFriction = defaultClothFriction(mRoom.clothType);
         }
     }
     ImGui::SetNextItemWidth(220.0f);
-    ImGui::SliderFloat(u8"台呢摩擦系数", &mRoom.clothFriction, 0.0f, 5.0f, "%.3f");
+    ImGui::SliderFloat(u8"台布摩擦系数", &mRoom.clothFriction, 0.0f, 5.0f, "%.3f");
     ImGui::SameLine();
     ImGui::TextDisabled(u8"非负，越小球速越快");
+    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SliderFloat(u8"台面硬度", &mRoom.tableHardness, 0.0f, 1.0f, "%.2f");
+    ImGui::SameLine();
+    ImGui::TextDisabled(u8"0=软 / 1=硬（滚动阻力与停止距离）");
 
     // 库边参数（房间内可调）：回弹、吸能、抓球，均为非负倍率。
     ImGui::SetNextItemWidth(220.0f);

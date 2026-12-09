@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <algorithm>
 #include <cstdint>
@@ -21,7 +21,7 @@ inline constexpr uint16_t kDefaultPort = 27015;
 // v9：新增 kMsgCueDraft（摆球时同步对手正在移动的母球位置）。
 // v10：状态快照带斯诺克单杆数据（break 分 / 本局犯规数 / 本次连杆落袋序列）。
 // v11：新增 kMsgBroadcast（单杆播报同步给对方）。
-inline constexpr int kProtocolVersion = 11;
+inline constexpr int kProtocolVersion = 12;
 inline constexpr size_t kMaxPlayers = 8;
 
 // ---- 对局消息类型（与握手包共用 magic + version 头） ----

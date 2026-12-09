@@ -607,6 +607,16 @@ omega = rollAxis * (rollSpeed / R) +
   - 联机主机权威；若房间参数已经在握手/快照里同步，则一并同步 `tableHardness`，并 bump `kProtocolVersion`；
 - 规则层无需改。
 
+**Phase 5 实施记录（2026-12-09）**：
+
+- 袋口规范已采用（中式 85/88、九球 115/128、斜切 0.048/0.038），`test_pocket_specs` 转正；
+- 台布类型与摩擦解耦：移除 5 处 `defaultClothFriction` 自动赋值；UI 改为“台布颜色/图案”“台布摩擦系数”；
+- `tableHardness` 房间滑杆、`room.table_hardness` 持久化、`kMsgMatchStart` 下发，`kProtocolVersion` 11→12；
+- 渲染层直接使用 `BallBody.orientation`，删除 App 的 `spin/travel` 四元数累乘；
+- 状态重置审计：落袋、开仑夹取、牙口停球都清零 `omega`；`applyBallState/restoreBall/placeCueBall` 已清零；
+- `pool_tests`：**85 passed / 0 skipped**；`LeBrownPool` 构建通过；
+- 仍待处理：3D 视觉固定 9ft 资产与程序化物理袋口不一致（P1）；`applyNetState` 仍会把球速度/自转清零，联机快照语义待后续确认；旧协议 v11 客户端不再兼容。
+
 ### Phase 6：清理与调参（2–3 天）
 
 - 删除/封装旧 `rollSpeed/english/travel/spin`；

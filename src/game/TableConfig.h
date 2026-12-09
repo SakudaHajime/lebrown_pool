@@ -59,8 +59,8 @@ struct TableConfig {
     // 角袋牙口几何（对齐 9ft 模型俯视）：
     // 库鼻在常规终点后仍沿库方向延伸一段短直道，再以斜切收敛到袋喉，最后圆角进袋。
     float cornerNoseRun = 0.007f;       // 短直道沿库方向（朝袋角）的长度
-    float cornerBevelRun = 0.052f;      // 斜切段沿库方向（朝袋角）的长度
-    float cornerBevelDepth = 0.043f;    // 斜切段向台外（越过库鼻线）的进深
+    float cornerBevelRun = 0.048f;      // 斜切段沿库方向（朝袋角）的长度（Phase 5：ACavendish）
+    float cornerBevelDepth = 0.038f;    // 斜切段向台外（越过库鼻线）的进深（内角≈141.63°）
     float cornerPocketOffset = 0.0284f; // 袋心相对几何角点沿对角向台外的偏移（每轴）
 
     // 台面硬度 0..1（Phase 2）：0=最软（慢、吸能、滚动阻力大），1=最硬（快）。

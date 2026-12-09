@@ -1,4 +1,4 @@
-#include "game/TableConfig.h"
+﻿#include "game/TableConfig.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,11 +36,13 @@ PocketSpec makePockets(GameMode mode, PocketTolerance tolerance) {
     switch (mode) {
         case GameMode::ChineseEightBall:
             spec.cornerMouth = (casual ? 105.0f : 85.0f) * kMm;
-            spec.sideMouth = (casual ? 120.0f : 100.0f) * kMm;
+            // 中式八球厂商口径：中袋约 88 mm（Joy 等）；休闲档 +10 mm。
+            spec.sideMouth = (casual ? 98.0f : 88.0f) * kMm;
             break;
         case GameMode::NineBall:
-            spec.cornerMouth = (casual ? 124.3f : 114.3f) * kMm;
-            spec.sideMouth = (casual ? 137.0f : 127.0f) * kMm;
+            // WPA：角袋 4.5–4.625 in、中袋 5–5.125 in，取中值。
+            spec.cornerMouth = (casual ? 125.0f : 115.0f) * kMm;
+            spec.sideMouth = (casual ? 138.0f : 128.0f) * kMm;
             break;
         case GameMode::Snooker:
             spec.cornerMouth = (casual ? 96.0f : 86.0f) * kMm;

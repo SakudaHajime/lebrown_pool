@@ -17,8 +17,7 @@ float cornerFacingDeg(const TableConfig& config) {
 
 }  // namespace
 
-TEST_CASE("袋口: 中式八球 85 / 88 mm" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("袋口: 中式八球 85 / 88 mm") {
     const TableConfig config = makeTableConfig(GameMode::ChineseEightBall, PocketTolerance::Standard);
     MESSAGE("中式角袋=" << config.pockets.cornerMouth / kMm << "mm，中袋="
                         << config.pockets.sideMouth / kMm << "mm");
@@ -26,7 +25,7 @@ TEST_CASE("袋口: 中式八球 85 / 88 mm" * doctest::test_suite("3d_target") *
     CHECK(std::fabs(config.pockets.sideMouth - 88.0f * kMm) < 0.5f * kMm);
 }
 
-TEST_CASE("袋口: 九球落在 WPA 区间" * doctest::test_suite("3d_target") * doctest::skip()) {
+TEST_CASE("袋口: 九球落在 WPA 区间") {
     const TableConfig config = makeTableConfig(GameMode::NineBall, PocketTolerance::Standard);
     MESSAGE("九球角袋=" << config.pockets.cornerMouth / kMm << "mm，中袋="
                         << config.pockets.sideMouth / kMm << "mm");
@@ -36,7 +35,7 @@ TEST_CASE("袋口: 九球落在 WPA 区间" * doctest::test_suite("3d_target") *
     CHECK(config.pockets.sideMouth < 130.2f * kMm);
 }
 
-TEST_CASE("袋口: 角袋切角接近 142°" * doctest::test_suite("3d_target") * doctest::skip()) {
+TEST_CASE("袋口: 角袋切角接近 142°") {
     const TableConfig pool =
         makeTableConfig(GameMode::ChineseEightBall, PocketTolerance::Standard);
     const float facing = cornerFacingDeg(pool);
@@ -48,8 +47,7 @@ TEST_CASE("袋口: 角袋切角接近 142°" * doctest::test_suite("3d_target") 
     CHECK(interior < 143.0f);
 }
 
-TEST_CASE("袋口: 休闲档比标准档宽 10–20 mm" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("袋口: 休闲档比标准档宽 10–20 mm") {
     const TableConfig standard =
         makeTableConfig(GameMode::NineBall, PocketTolerance::Standard);
     const TableConfig casual = makeTableConfig(GameMode::NineBall, PocketTolerance::Casual);

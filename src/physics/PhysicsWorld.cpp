@@ -1268,6 +1268,7 @@ void PhysicsWorld::resolveJaws(float dt, float predictH) {
         ball.travel = dir;
         ball.rollSpeed = speed;
         ball.spin = speed / r;
+        ball.omega = omegaFromLegacy(ball, r, mParams.englishSpinSpeed);
     };
 
     for (int index = 0; index < static_cast<int>(mBalls.size()); ++index) {
@@ -1340,6 +1341,8 @@ void PhysicsWorld::resolveJaws(float dt, float predictH) {
                         ball.v = glm::vec2{0.0f};
                         ball.rollSpeed = 0.0f;
                         ball.spin = 0.0f;
+                        ball.english = glm::vec2{0.0f};
+                        ball.omega = glm::vec3{0.0f};
                     }
                 }
             }
@@ -1397,6 +1400,8 @@ bool PhysicsWorld::capturePockets() {
                 ball.v = glm::vec2{0.0f};
                 ball.spin = 0.0f;
                 ball.rollSpeed = 0.0f;
+                ball.english = glm::vec2{0.0f};
+                ball.omega = glm::vec3{0.0f};
             }
         }
         return false;
@@ -1495,6 +1500,7 @@ bool PhysicsWorld::capturePockets() {
             ball.spin = 0.0f;
             ball.rollSpeed = 0.0f;
             ball.english = glm::vec2{0.0f};
+            ball.omega = glm::vec3{0.0f};
             if (mLog.struck) {
                 mLog.potted.push_back(index);
                 mLog.pottedPockets.push_back(pottedPocket);
