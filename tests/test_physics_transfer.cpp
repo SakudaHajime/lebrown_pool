@@ -85,8 +85,7 @@ float objectRollAfterCue(float englishY) {
 
 }  // namespace
 
-TEST_CASE("物理-传旋: 跟杆给目标球前旋、缩杆给后旋" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("物理-传旋: 跟杆给目标球前旋、缩杆给后旋") {
     const float follow = objectRollAfterCue(0.6f);
     const float draw = objectRollAfterCue(-0.6f);
     // 三维接触模型：跟杆使目标球获得轻微后旋、缩杆获得轻微前旋（由接触点表面速度方向决定）。
@@ -128,8 +127,7 @@ TEST_CASE("物理-击球: 加塞产生反向 squirt 偏转" * doctest::test_suit
     CHECK(std::fabs(degRight) < 4.0f);
 }
 
-TEST_CASE("物理-球组: 恢复系数降低使目标球出射更慢" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("物理-球组: 恢复系数降低使目标球出射更慢") {
     auto objectSpeed = [](float restitution) {
         TableConfig config =
             makeTableConfig(GameMode::ChineseEightBall, PocketTolerance::Standard);
@@ -169,8 +167,7 @@ TEST_CASE("物理-球组: 恢复系数降低使目标球出射更慢" * doctest:
     CHECK(damped / full < 0.85f);
 }
 
-TEST_CASE("物理-库边: 斜碰比正碰更吸能" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("物理-库边: 斜碰比正碰更吸能") {
     const CushionHit head = hitLeftCushion(glm::vec2{-1.0f, 0.0f}, 3.0f);
     const CushionHit oblique = hitLeftCushion(glm::vec2{-1.0f, -1.0f}, 3.0f);
 

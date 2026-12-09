@@ -68,22 +68,19 @@ AfterHit runShot(float englishY, glm::vec2 aim) {
 
 }  // namespace
 
-TEST_CASE("三维接触: 低杆碰撞后母球回拉" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("三维接触: 低杆碰撞后母球回拉") {
     const AfterHit hit = runShot(-0.6f, glm::vec2{1.0f, 0.0f});
     MESSAGE("低杆：母球稳定后沿出杆方向速度=" << hit.cueAlongDir << " m/s");
     CHECK(hit.cueAlongDir < -0.05f);
 }
 
-TEST_CASE("三维接触: 高杆碰撞后母球继续前进" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("三维接触: 高杆碰撞后母球继续前进") {
     const AfterHit hit = runShot(0.6f, glm::vec2{1.0f, 0.0f});
     MESSAGE("高杆：母球稳定后沿出杆方向速度=" << hit.cueAlongDir << " m/s");
     CHECK(hit.cueAlongDir > 0.05f);
 }
 
-TEST_CASE("三维接触: 无塞切球的目标球传旋很小" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("三维接触: 无塞切球的目标球传旋很小") {
     // 约 17° 切角，母球无侧塞；目标球的侧旋应在轻微量级（≤0.20，之前经验补丁可到 0.25+）。
     const AfterHit hit = runShot(0.0f, glm::vec2{1.0f, 0.15f});
     MESSAGE("无塞切球：目标球 english=" << hit.targetEnglish);

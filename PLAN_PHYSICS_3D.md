@@ -536,7 +536,7 @@ omega = rollAxis * (rollSpeed / R) +
 - 新增 `solveTableContact()` 替换 `applyFriction()`：3D 滑动冲量 + 静态摩擦闭合 + 滚动阻力；
 - `tableHardness` 已进入 `TableConfig`/`PhysicsParams`/`RoomConfig`，0.55 基准倍率=1.0；
 - 软/硬台面只改滚动阻力、滑动摩擦、停止阈值；短杆 0.6 m/s 实测 soft 0.888 / base 1.079 / hard 1.272 m；
-- 0.55 基准下 1/2/3 m/s 距离/时间与旧标量模型误差 <5%（2 m/s 距离 -2.1%，其余 <1%）；
+- 0.55 基准短杆（0.6 m/s，起点 -1.0，无库边）锁定为 1.079 m / 4.86 s；Phase 3 改库边参数后，旧的 1/2/3 m/s 含库边基线已替换为无库边短杆；
 - 侧旋弧线保留 ACavendish 的有效接触斑项 `aSide=0.10`（0.30→0.10），方向正确；
 - 无侧塞整杆机械能单步增幅 0%；守恒测试已转正；`pool_tests` 68 passed / 17 skipped。
 
@@ -557,6 +557,16 @@ omega = rollAxis * (rollSpeed / R) +
   - 17° 切球目标球 english < 0.20；
   - 球-球动量守恒 <1e-5；
   - 库边恢复/角度/生旋与 ACavendish 基准同量级。
+
+**Phase 3 实施记录（2026-12-09）**：
+
+- 球-球：3D 接触点 + 切向角冲量；`contactVerticalSlipScale=0.02`；`BallSetSpec` 生效；`ballThrowScale=0.65`；
+- 库边：`cushionRestCurve` 0.80→0.60、`cushionFriction=0.20`、自转耦合/入射角吸能/碰库生旋；`Cushion/Jaw` 事件写入 `normal`；
+- App：`rebuildScene()` 设 `setBallSet(BallSetSpec{0.94, 1.0})`，调试滑杆同步；房间 `ballAbsorb` 继续生效；
+- 过渡：碰撞前由旧标量刷新 `omega`，冲量后 `syncLegacyFromOmega`；完全 `ω` 权威留到清理阶段；
+- 测试转正：`test_ball3d_contact`、`test_physics_cushion_spin`、`test_physics_transfer`（除 squirt）、`test_physics_literature`（库边恢复/生旋）；守恒已转正；
+- 当前 `pool_tests`：**79 passed / 6 skipped**（仅剩 squirt Phase 4、袋口规范 Phase 5）；
+- `rollCurve` 仍保留旧 0.0085–0.0099，ACavendish 的 0.010–0.012 留到调参阶段，避免同时改台面与库边导致无法定位手感漂移。
 
 ### Phase 4：3D 击球（2–3 天）
 

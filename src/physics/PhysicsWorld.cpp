@@ -858,82 +858,78 @@ void PhysicsWorld::resolveBallBall() {
 void PhysicsWorld::applyBallBallContact(int i, int j, const glm::vec2& n, float vn) {
     BallBody& a = mBalls[i];
     BallBody& b = mBalls[j];
-    // 等质量弹性碰撞：法向冲量 + 切向甩球/传旋（见下）；vn 由调用方按当前/预测几何给出。
     if (vn > 0.0f) {
-        const bool cueIsA = (a.number == 0);
-        const bool cueIsB = (b.number == 0);
-        BallBody* cue = cueIsA ? &a : (cueIsB ? &b : nullptr);
+        const float r = mConfig.ballRadius;
+        const float inertia = 0.4f * kBallMass * r * r;
+        const float ess = std::max(mParams.englishSpinSpeed, 0.1f);
+        const glm::vec3 up{0.0f, 1.0f, 0.0f};
+        const glm::vec3 n3{n.x, 0.0f, n.y};
+        const glm::vec3 rA = n3 * r;
+        const glm::vec3 rB = -n3 * r;
 
-        const float impulse = (1.0f + mParams.ballRestitution) * vn * 0.5f;
-        a.v -= n * impulse;
-        b.v += n * impulse;
+        // Phase 3（过渡）：先由旧标量刷新 omega，再用 3D 接触点计算冲量。
+        a.omega = omegaFromLegacy(a, r, ess);
+        b.omega = omegaFromLegacy(b, r, ess);
 
-        // ---- 球-球切向摩擦冲量（甩球 throw / 传旋）----
-        // 接触点切向相对表面速度 = 两球平动切向差 + 侧旋在接触点产生的切向速度差。
-        // 侧旋 ω_y 在接触点（r = ±R·n）产生表面速度 ω_y·(up × n)·R，两球接触点
-        // 方向相反，因此同号侧旋会叠加到相对滑移上。
-        float contactVt = 0.0f;
-        float contactJt = 0.0f;
-        {
-            const glm::vec2 relV = a.v - b.v;
-            const glm::vec2 relVt = relV - n * glm::dot(relV, n);
-            const glm::vec2 sideDir{n.y, -n.x};  // up × n 在 xz 平面
-            const float sideA = a.english.x * mParams.englishSpinSpeed;
-            const float sideB = b.english.x * mParams.englishSpinSpeed;
-            const glm::vec2 vtVec = relVt + sideDir * (sideA + sideB);
-            contactVt = glm::length(vtVec);
+        const glm::vec3 va{a.v.x, 0.0f, a.v.y};
+        const glm::vec3 vb{b.v.x, 0.0f, b.v.y};
+        const glm::vec3 u = (va + glm::cross(a.omega, rA)) -
+                            (vb + glm::cross(b.omega, rB));
+        const float vn3 = glm::dot(u, n3);
+
+        if (vn3 > 0.0f) {
+            // 法向：等质量冲量；n3 水平，旋转项对法向分量为 0。
+            const float impulse =
+                (1.0f + mBallSet.restitution) * vn3 * 0.5f;
+            a.v -= n * impulse;
+            b.v += n * impulse;
+
+            // 切向：3D 接触点表面速度；竖直滑移按台面约束缩放。
+            glm::vec3 ut = u - n3 * vn3;
+            ut.y *= mParams.contactVerticalSlipScale;
+            const float contactVt = glm::length(ut);
+            float contactJt = 0.0f;
             if (contactVt > kEps) {
-                const float mu = mParams.ballFrictionMu0 +
-                                 (mParams.ballFrictionMu1 - mParams.ballFrictionMu0) *
-                                     std::exp(-mParams.ballFrictionExp * contactVt);
-                const float maxJt = mu * impulse;             // 每球速度改变量上限
-                const float stickJt = (2.0f / 7.0f) * contactVt;  // 粘滞上限
-                const float jt = std::min(maxJt, stickJt) * mParams.ballThrowScale;
+                const float mu = (mParams.ballFrictionMu0 +
+                                  (mParams.ballFrictionMu1 - mParams.ballFrictionMu0) *
+                                      std::exp(-mParams.ballFrictionExp * contactVt)) *
+                                 mBallSet.frictionScale;
+                const float maxJt = mu * impulse;
+                const float stickJt = (2.0f / 7.0f) * contactVt;
+                const float jt =
+                    std::min(maxJt, stickJt) * mParams.ballThrowScale;
                 if (jt > 0.0f) {
-                    const glm::vec2 tHat = vtVec / contactVt;
+                    const glm::vec3 tHat = ut / contactVt;
+                    const glm::vec3 impulseVec = tHat * jt;
                     contactJt = jt;
-                    a.v -= tHat * jt;
-                    b.v += tHat * jt;
-                    // 角冲量：两球获得同号竖直自转（传旋）。
-                    // Δω_y = -(5/2)·(J_t/(mR))·(n×t)_y，再换算回 english 标度。
-                    // (n × t)_y（xz 平面，y 轴向上）= nz·tx − nx·tz
-                    const float crossY = n.y * tHat.x - n.x * tHat.y;
-                    const float dOmegaY =
-                        -(5.0f / 2.0f) * (jt / mConfig.ballRadius) * crossY;
-                    const float dEnglish =
-                        dOmegaY * mConfig.ballRadius /
-                        std::max(mParams.englishSpinSpeed, 0.1f);
-                    a.english.x = std::clamp(a.english.x + dEnglish, -1.0f, 1.0f);
-                    b.english.x = std::clamp(b.english.x + dEnglish, -1.0f, 1.0f);
+                    // 平动只写水平分量；竖直分量被台面法向反力吸收。
+                    a.v.x -= impulseVec.x;
+                    a.v.y -= impulseVec.z;
+                    b.v.x += impulseVec.x;
+                    b.v.y += impulseVec.z;
+                    // 角冲量：Δω = (r × J)/I，跟/缩/侧旋传旋由接触自然产生。
+                    a.omega += glm::cross(rA, -impulseVec) / inertia;
+                    b.omega += glm::cross(rB, impulseVec) / inertia;
                 }
             }
-        }
 
-        // 高低塞：碰球后把自转参考轴对齐到碰后速度方向，自转量按投影保留。
-        // 跟进/缩杆随后由滑移摩擦自然产生，这里不再额外施加冲量（避免双重施加）。
-        if (cue) {
-            const float postSpeed = glm::length(cue->v);
-            if (postSpeed > kEps) {
-                const glm::vec2 newTravel = cue->v / postSpeed;
-                cue->rollSpeed *= glm::dot(cue->travel, newTravel);
-                cue->travel = newTravel;
+            syncLegacyFromOmega(a, r, ess);
+            syncLegacyFromOmega(b, r, ess);
+
+            if (vn3 > 0.02f) {
+                OutcomeEvent event;
+                event.type = OutcomeEvent::Type::BallBall;
+                event.a = i;
+                event.b = j;
+                event.pos = a.p + n * r;
+                event.normal = n;
+                event.impact = vn3;
+                event.tangent = contactVt;
+                event.jn = impulse;
+                event.jt = contactJt;
+                event.energyIn = 0.5f * kBallMass * vn3 * vn3;
+                pushOutcome(event);
             }
-        }
-
-        // 碰撞事件（供音频/统计）：法向相对速度作为强度，切向相对速度一并记录。
-        if (vn > 0.02f) {
-            OutcomeEvent event;
-            event.type = OutcomeEvent::Type::BallBall;
-            event.a = i;
-            event.b = j;
-            event.pos = a.p + n * mConfig.ballRadius;
-            event.normal = n;
-            event.impact = vn;
-            event.tangent = contactVt;
-            event.jn = impulse;
-            event.jt = contactJt;
-            event.energyIn = 0.5f * kBallMass * vn * vn;
-            pushOutcome(event);
         }
     }
 
@@ -1002,19 +998,60 @@ float PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool
         return 0.0f;
     }
     const float vnIn = -vn;
+    const glm::vec2 vBeforeImpulse = ball.v;
+
+    // 库边-滚动自转耦合（Phase 3）：上旋迎面撞库 → 出射更强、回弹角更小；低杆相反。
+    const float spinIn =
+        (mParams.cushionSpinCoupling != 0.0f)
+            ? ball.rollSpeed * (-glm::dot(ball.travel, n))
+            : 0.0f;
+    const float spinClamped = std::clamp(spinIn, -2.0f, 2.0f);
 
     // 法向：库边/牙口都不是完全刚体，恢复系数随入射速度下降。
     // 牙口（jaw）比库边更软、更吸能，球撞上去不容易“飞”。
     float rest = jaw
         ? std::clamp(mParams.jawRestCurve.at(vnIn), 0.20f, 0.75f)
-        : std::clamp(mParams.cushionRestCurve.at(vnIn) / mParams.cushionMultiplier, 0.45f, 0.95f);
+        : std::clamp(mParams.cushionRestCurve.at(vnIn) / mParams.cushionMultiplier,
+                     0.45f, 0.95f);
+    if (!jaw && mParams.cushionSpinRestLoss > 0.0f) {
+        // 上旋把一部分能量转成前冲，法向恢复系数略降（回弹更“闷”）。
+        rest *= 1.0f -
+                mParams.cushionSpinRestLoss * std::clamp(spinClamped / 2.0f, 0.0f, 1.0f);
+    }
     if (jaw) {
         // 轻碰牙口近乎完全吸能：球不会“弹飞”，而是贴着皮革牙口顺进袋（柔性袋角）。
         // 高速撞牙仍保留部分恢复系数，于是能撞牙后弹出形成晃袋。
         rest *= std::clamp(vnIn / 0.45f, 0.0f, 1.0f);
     }
+    if (!jaw && mParams.cushionAngleLoss > 0.0f) {
+        // 入射角依赖：斜碰比正碰吸能更多（tanθ 越大，法向恢复越低）。
+        const glm::vec2 vtIn = ball.v - n * glm::dot(ball.v, n);
+        const float tanTheta = glm::length(vtIn) / std::max(vnIn, 1e-4f);
+        rest *= 1.0f -
+                mParams.cushionAngleLoss * std::clamp(tanTheta, 0.0f, 1.0f);
+    }
     const float jn = (1.0f + rest) * vnIn;
     ball.v += n * jn;
+
+    // 自转带来的法向前冲/回缩：高杆出库更快、低杆更“吃库”。牙口不参与。
+    if (!jaw && mParams.cushionSpinCoupling != 0.0f) {
+        const float kick = mParams.cushionSpinCoupling * spinClamped;
+        ball.v += n * kick;
+        // 守恒：法向前冲的能量从自转里扣除。
+        ball.rollSpeed = std::copysign(
+            std::max(0.0f, std::fabs(ball.rollSpeed) - std::fabs(kick)), ball.rollSpeed);
+
+        // 上旋额外“抓库”：切向速度被吃掉一部分，出射角因此变小。
+        if (spinClamped > 0.0f && mParams.cushionSpinGrip > 0.0f) {
+            glm::vec2 vt = ball.v - n * glm::dot(ball.v, n);
+            const float vtLen = glm::length(vt);
+            if (vtLen > kEps) {
+                const float grip =
+                    std::min(vtLen, mParams.cushionSpinGrip * spinClamped * jn);
+                ball.v -= (vt / vtLen) * grip;
+            }
+        }
+    }
 
     // 切向冲量累计（仅用于 Outcome 事件记录，不参与解算）。
     float jtTotal = 0.0f;
@@ -1046,12 +1083,24 @@ float PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool
         ball.english.x *= 0.70f;
     }
 
+    // 切向摩擦冲量同时给球一个绕水平轴的自转（碰库生旋）。
+    if (!jaw) {
+        const glm::vec2 dv = ball.v - vBeforeImpulse;
+        const glm::vec2 dvT = dv - n * glm::dot(dv, n);
+        if (glm::length(dvT) > 1e-4f) {
+            const glm::vec2 sideDir{-ball.travel.y, ball.travel.x};
+            ball.rollSpeed += 2.5f * glm::dot(dvT, sideDir);
+        }
+    }
+
     // 碰库只改变平动方向，保留已有自转（高低塞/滚动惯性）；残留滑移交给 solveTableContact 回落。
     const float postSpeed = glm::length(ball.v);
     if (postSpeed > kEps) {
         ball.travel = ball.v / postSpeed;
     }
     ball.spin = ball.rollSpeed / mConfig.ballRadius;
+    // Phase 3（过渡）：把标量结果刷新成 omega；下一子步的接触/台面会继续使用它。
+    ball.omega = omegaFromLegacy(ball, mConfig.ballRadius, mParams.englishSpinSpeed);
     if (outJt != nullptr) {
         *outJt = jtTotal;
     }
@@ -1081,8 +1130,8 @@ void PhysicsWorld::resolveCushions(float predictH) {
         }
 
         // 碰库响应：法向非刚体，切向由库边摩擦钳制。
-        auto record = [&](const glm::vec2& contact, float vnIn, float tangentSpeed, float jn,
-                           float jt, bool jaw) {
+        auto record = [&](const glm::vec2& n, const glm::vec2& contact, float vnIn,
+                           float tangentSpeed, float jn, float jt, bool jaw) {
             if (mLog.struck) {
                 if (ball.number == 0) {
                     ++mLog.cushionHits;
@@ -1105,6 +1154,7 @@ void PhysicsWorld::resolveCushions(float predictH) {
             event.type = jaw ? OutcomeEvent::Type::Jaw : OutcomeEvent::Type::Cushion;
             event.a = index;
             event.pos = contact;
+            event.normal = n;
             event.impact = vnIn;
             event.tangent = tangentSpeed;
             event.jn = jn;
@@ -1121,7 +1171,7 @@ void PhysicsWorld::resolveCushions(float predictH) {
             const glm::vec2 tBefore = vBefore - n * vnBefore;
             float jt = 0.0f;
             const float jn = applyCushionImpulse(ball, n, jaw, &jt);
-            record(contact, vnIn, glm::length(tBefore), jn, jt, jaw);
+            record(n, contact, vnIn, glm::length(tBefore), jn, jt, jaw);
             if (predictive) {
                 mPredictDirty = true;
             }
@@ -1181,7 +1231,7 @@ void PhysicsWorld::resolveCushions(float predictH) {
                     // 慢球只被“托”出斜切面，速度方向不变 → 顺牙帮滑进袋喉。
                     // 预测模式不改速度，交给积分后的旧路径处理这个"托出"。
                     if (!predictive) {
-                        record(closest, vnIn, 0.0f, 0.0f, 0.0f, true);
+                        record(n, closest, vnIn, 0.0f, 0.0f, 0.0f, true);
                     }
                     continue;
                 }

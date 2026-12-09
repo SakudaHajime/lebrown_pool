@@ -162,8 +162,7 @@ TEST_CASE("文献: TP A-14 throw 角（慢杆大、快杆小）") {
     CHECK(slow > fast);
 }
 
-TEST_CASE("文献: 库边恢复系数随入射速度单调下降" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("文献: 库边恢复系数随入射速度单调下降") {
     const CushionHit slow = hitLeftCushionHeadOn(0.5f);
     const CushionHit mid = hitLeftCushionHeadOn(2.0f);
     const CushionHit fast = hitLeftCushionHeadOn(4.0f);
@@ -177,8 +176,7 @@ TEST_CASE("文献: 库边恢复系数随入射速度单调下降" * doctest::tes
     CHECK(fast.rest < 0.65f);
 }
 
-TEST_CASE("文献: 侧塞碰库后产生旋转变化（碰库生旋）" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("文献: 侧塞碰库后产生旋转变化（碰库生旋）") {
     const SpinHit hit = hitLeftCushionOblique(0.6f);
     const float delta = hit.after - hit.before;
     MESSAGE("碰前 rollSpeed=" << hit.before << "，碰后=" << hit.after << "，Δ=" << delta);

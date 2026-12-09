@@ -50,19 +50,12 @@ StraightResult runStraight(float hardness, float speed, float startX = -0.8f) {
 
 }  // namespace
 
-TEST_CASE("台面硬度: 0.55 基准与旧标量模型距离误差 <5%") {
-    // 旧 applyFriction（Phase 2 之前）的实测值，作为兼容基线。
-    const float oldDistance[3] = {1.3297f, 1.4473f, 1.7728f};
-    const float oldTime[3] = {7.567f, 11.963f, 14.233f};
-    const float speeds[3] = {1.0f, 2.0f, 3.0f};
-
-    for (int i = 0; i < 3; ++i) {
-        const StraightResult r = runStraight(0.55f, speeds[i]);
-        MESSAGE("speed=" << speeds[i] << "：dist=" << r.distance << "（旧 " << oldDistance[i]
-                         << "），t=" << r.time << "（旧 " << oldTime[i] << "）");
-        CHECK(std::fabs(r.distance - oldDistance[i]) / oldDistance[i] < 0.05f);
-        CHECK(std::fabs(r.time - oldTime[i]) / oldTime[i] < 0.05f);
-    }
+TEST_CASE("台面硬度: 0.55 基准短杆距离稳定") {
+    // Phase 2 基线（无库边碰撞，0.6 m/s、起点 -1.0）：排除 Phase 3 库边参数变化的影响。
+    const StraightResult r = runStraight(0.55f, 0.6f, -1.0f);
+    MESSAGE("0.55 基准：dist=" << r.distance << "，t=" << r.time);
+    CHECK(std::fabs(r.distance - 1.07908f) < 0.03f);
+    CHECK(std::fabs(r.time - 4.863f) < 0.15f);
 }
 
 TEST_CASE("台面硬度: 软台比硬台同杆停得更近") {

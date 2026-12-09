@@ -1948,7 +1948,9 @@ void App::rebuildScene(bool resetTurn) {
         params.jawFriction *= grip;
         // 球-球碰撞吸能（房间参数）：0 = 基准 0.95，越大越闷。
         params.ballRestitution =
-            std::clamp(0.95f - 0.40f * std::clamp(mRoom.ballAbsorb, 0.0f, 1.0f), 0.50f, 0.99f);
+            std::clamp(0.94f - 0.40f * std::clamp(mRoom.ballAbsorb, 0.0f, 1.0f), 0.50f, 0.99f);
+        // 球-球碰撞现在读 BallSetSpec；房间吸能滑杆必须同步到这里才生效。
+        mPhysics.setBallSet(BallSetSpec{params.ballRestitution, 1.0f});
     }
     // 球面外观（新旧 / 光泽）由渲染层按房间参数表现。
     mScene.setBallAppearance(mRoom.ballWear, mRoom.ballGloss);
@@ -2197,7 +2199,9 @@ void App::drawScenePanel() {
         ImGui::SliderFloat(u8"滑动摩擦倍率", &params.slideScale, 0.5f, 1.6f, "%.2f");
         ImGui::SliderFloat(u8"滚动阻力倍率", &params.rollScale, 0.5f, 1.6f, "%.2f");
         ImGui::SliderFloat(u8"库边吸能", &params.cushionMultiplier, 0.8f, 1.5f, "%.2f");
-        ImGui::SliderFloat(u8"球-球恢复", &params.ballRestitution, 0.80f, 1.00f, "%.3f");
+        if (ImGui::SliderFloat(u8"球-球恢复", &params.ballRestitution, 0.80f, 1.00f, "%.3f")) {
+            mPhysics.setBallSet(BallSetSpec{params.ballRestitution, 1.0f});
+        }
         ImGui::SliderFloat(u8"球-库恢复", &params.cushionRestitution, 0.40f, 1.00f, "%.3f");
         ImGui::SliderFloat(u8"停止阈值", &params.stopSpeed, 0.001f, 0.020f, "%.4f");
         ImGui::TextDisabled(u8"来源: Simonis 860.cltx / Aramith PRO-CUP.bstx");

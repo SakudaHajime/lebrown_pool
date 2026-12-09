@@ -99,8 +99,7 @@ float transferredEnglish(float throwScale) {
 
 }  // namespace
 
-TEST_CASE("物理-库边: 上旋使母球出库更快、回弹角更小" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("物理-库边: 上旋使母球出库更快、回弹角更小") {
     const CushionResult flat = hitLeftCushion(0.0f, 0.0f);
     const CushionResult top = hitLeftCushion(0.6f, 0.0f);
     const CushionResult draw = hitLeftCushion(-0.6f, 0.0f);
@@ -116,8 +115,7 @@ TEST_CASE("物理-库边: 上旋使母球出库更快、回弹角更小" * docte
     CHECK(draw.angleDeg > flat.angleDeg);  // 低杆回弹角更大
 }
 
-TEST_CASE("物理-库边: 左右塞改变反弹切向速度" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("物理-库边: 左右塞改变反弹切向速度") {
     const CushionResult right = hitLeftCushion(0.0f, 0.5f);
     const CushionResult left = hitLeftCushion(0.0f, -0.5f);
 
@@ -126,8 +124,7 @@ TEST_CASE("物理-库边: 左右塞改变反弹切向速度" * doctest::test_sui
     CHECK(std::fabs(right.v.y - left.v.y) > 0.5f);     // 差异必须可感知
 }
 
-TEST_CASE("物理-传旋: ballThrowScale 线性缩放对方的旋转" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("物理-传旋: ballThrowScale 线性缩放对方的旋转") {
     const float full = transferredEnglish(1.0f);
     const float scaled = transferredEnglish(0.65f);
 

@@ -84,15 +84,16 @@ struct PhysicsParams {
     FrictionCurve rollCurve{{glm::vec2{0.0f, 0.0085f}, glm::vec2{0.09f, 0.008775f},
                              glm::vec2{0.1f, 0.0088f}, glm::vec2{1.0f, 0.0099f}}};
     // 库边不是完全刚体：恢复系数随入射速度下降（高速压缩吸能更多，低速更“弹”）。
-    FrictionCurve cushionRestCurve{{glm::vec2{0.0f, 0.90f}, glm::vec2{0.5f, 0.84f},
-                                   glm::vec2{1.5f, 0.78f}, glm::vec2{4.0f, 0.70f}}};
+    // Phase 3：采用 ACavendish 的 0.80→0.60（Han 2005 / Mathavan 2009）。
+    FrictionCurve cushionRestCurve{{glm::vec2{0.0f, 0.80f}, glm::vec2{0.5f, 0.74f},
+                                   glm::vec2{1.5f, 0.68f}, glm::vec2{4.0f, 0.60f}}};
     // 袋牙不是普通库边：皮革牙口更软、更吸能，且抓球（切向损耗）明显。
     FrictionCurve jawRestCurve{{glm::vec2{0.0f, 0.62f}, glm::vec2{0.8f, 0.52f},
                                 glm::vec2{2.5f, 0.42f}}};
     float slideScale = 1.0f;           // 滑动摩擦整体倍率（手感微调）
     float rollScale = 1.0f;            // 滚动阻力整体倍率
     float cushionMultiplier = 1.0f;    // .cltx cushionMultiplier（斯诺克 1.2）
-    float cushionFriction = 0.16f;     // 库边摩擦系数（限制切向冲量，体现“抓球”）
+    float cushionFriction = 0.20f;     // 库边摩擦系数（Phase 3：ACavendish μ≈0.2）
     float jawFriction = 0.30f;         // 牙口切向抓力（大于库边，球“闷”在牙上）
     float jawRadiusScale = 0.14f;      // 牙口圆弧半径 = 0.14R（袋角圆润度，别太大否则袋口变窄）
     float jawFunnelAccel = 1.2f;       // 袋喉指向袋心的漏斗加速度 (m/s²)
@@ -112,7 +113,7 @@ struct PhysicsParams {
     float ballFrictionMu0 = 0.010f;    // 切向摩擦低速度端
     float ballFrictionMu1 = 0.120f;    // 切向摩擦高速度端
     float ballFrictionExp = 1.09f;     // 摩擦随速度衰减指数
-    float ballThrowScale = 1.0f;       // 甩球强度整体倍率（0 = 关闭，回退旧手感）
+    float ballThrowScale = 0.65f;      // 甩球/传旋强度（Phase 3：ACavendish 0.65）
     // Phase 1.5：以下字段先进入参数表，Phase 2/3/4 才接入解算。
     // 台面约束下竖直滑移转成摩擦冲量的比例（Phase 3）。
     float contactVerticalSlipScale = 0.02f;
