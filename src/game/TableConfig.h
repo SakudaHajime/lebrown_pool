@@ -62,6 +62,10 @@ struct TableConfig {
     float cornerBevelRun = 0.052f;      // 斜切段沿库方向（朝袋角）的长度
     float cornerBevelDepth = 0.043f;    // 斜切段向台外（越过库鼻线）的进深
     float cornerPocketOffset = 0.0284f; // 袋心相对几何角点沿对角向台外的偏移（每轴）
+
+    // 台面硬度 0..1（Phase 2）：0=最软（慢、吸能、滚动阻力大），1=最硬（快）。
+    // 0.55 是当前手感的基准点；由 RoomConfig/TableConfig 覆盖，最终映射到 PhysicsParams。
+    float tableHardness = 0.55f;
 };
 
 // 库边俯视轮廓（台面局部坐标），供 2D 上帝视角面板严格按 3D 模型俯视图绘制。

@@ -83,6 +83,7 @@ add_executable(pool_tests
     tests/test_physics_perf.cpp
     tests/test_pocket_animator.cpp
     tests/test_physics3d_state.cpp
+    tests/test_physics_table_hardness.cpp
     tests/test_physics_literature.cpp
     tests/test_conservation.cpp
     tests/test_ball3d_contact.cpp

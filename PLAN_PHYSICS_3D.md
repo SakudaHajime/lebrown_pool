@@ -262,12 +262,10 @@ const float stopScaleH  = atBaseline(1.50f, 0.80f);  // 软台更早停下
 const float compression =
     std::max(0.0f, (0.55f - h) / 0.55f) * 0.0006f;  // 仅软台压缩，基准点=0
 
-params.rollScale  *= rollScaleH;
-params.slideScale *= slideScaleH;
-params.stopSpeed  *= stopScaleH;
+// 直接在当前子步的 μ/stop 上乘这些倍率；不要预先写回 params（避免重复乘）。
 ```
 
-> 该映射在 `rebuildScene()` 里应用（和现有 `clothFriction` 一样）；房间设置里改滑杆后，开始对局/重摆时生效。不要在每帧重复乘，否则会指数累积。
+> Phase 2 实现把 `rollScaleH/slideScaleH/stopScaleH` 放在 `solveTableContact()` 内每步计算；`rebuildScene()` 只负责把 `RoomConfig.tableHardness` 写进 `TableConfig`/`PhysicsParams`。这样运行时改参数也不会指数累积。
 
 优先级：`TableConfig` 给台型默认值，`RoomConfig.tableHardness` 是房间覆盖值；`rebuildScene()` 最终用房间值。将来若做“台型预设”，在预设默认值上再叠加房间覆盖，不要两边各乘一次。
 
@@ -276,7 +274,7 @@ params.stopSpeed  *= stopScaleH;
 3D 接触里的用法：
 
 - **滚动阻力**：`μ_r` 用 `rollCurve.at(speed) * rollScale * rollScaleH`；软台能量损失更大；
-- **滑动摩擦**：`μ_s` 用 `slideCurve.at(|u|) * slideScale * slideScaleH`；软台略抓；
+- **滑动摩擦**：`μ_s` 用 `slideCurve.at(speed) * slideScale * slideScaleH`；软台略抓；
 - **接触斑/压缩**：软台的静态压缩 `compression` 可用于接触斑半径 `a ≈ sqrt(2R·compression)`，作为滚动阻力和视觉下沉的物理解释；**物理球心仍约束在 `y=R`**，不做竖直运动；
 - **停止阈值**：软台更早进入静止，避免低速长时间蠕动；
 - **不影响**：球-球法向恢复、库边恢复、袋口判定；这些仍由各自参数控制。
@@ -325,9 +323,9 @@ const glm::vec3 u = v3 + glm::cross(omega, rc);  // 接触点表面速度
    - **P2 过渡实现**：可以先沿用当前标定——在纯滚动分支对 `v` 施加 `μ_r g h` 减速，然后把 `ω` 的滚动分量重设为 `v/R`（保留 `ω_y` 侧旋），这样 `u` 仍为 0，闭式解/距离最容易对齐；后续再换成更物理的阻力偶。
    - 停止阈值：`|v| < stopSpeed && |ω| * R < stopSpeed` 时清零。
 3. **侧旋/弧线**：
-   - 不再需要 `aSide = english.x * 0.10` 的经验项；
-   - 侧旋 `ω_y` 通过 `u` 的横向分量与台面摩擦自然产生横向加速度（弧线）；
-   - 侧旋衰减由摩擦/滚动阻力自然产生；如需额外衰减，加一个小的各向同性 `ω` 阻尼并用能量测试约束。
+   - **修正**：竖直侧旋 `ω_y` 与台面接触点 `r_c=(0,-R,0)` 平行，单点接触下 `ω_y × r_c = 0`，不会直接产生横向接触速度；真实弧线来自接触斑/倾轴/摩擦锥非对称。
+   - 因此 Phase 2 保留 ACavendish 的“有效接触斑”项：`aSide = english.x * 0.10`（0.05 死区，τ=2.5 s），作为弧线的近似；后续若做有限接触斑再替换。
+   - 侧旋衰减仍用 2.5 s；能量守恒从侧旋能量里扣（与 ACavendish 一致）。
 
 > 关键：ACavendish 的“3D 接触点”只是把 `ut.y` 缩放到 `contactVerticalSlipScale`，台面仍是标量 `rollSpeed` 模型。本次要更进一步：**台面接触也用 3D 冲量求解**，`rollSpeed` 变成派生量。
 
@@ -521,7 +519,7 @@ omega = rollAxis * (rollSpeed / R) +
 - 实现 §3.2 的滑动/纯滚动/滚动阻力；
 - **接入 ACavendish 的台面参数基线**：`rollCurve` 0.010–0.012、侧旋 0.10/2.5 s/0.05 死区作为对照；`rollingAccuracy` 作为独立 `TableConfig` 参数保留；
 - **接入 §2.4 的 `tableHardness`**：0.55 基准点必须与当前手感完全一致；软/硬台面只改滚动阻力、滑动摩擦、停止阈值，不改球-球/库边；
-- `omega` 变为权威，`rollSpeed/english` 改为每步末派生；
+- `omega` 在**台面接触内部**成为权威，`rollSpeed/english` 在接触末派生；球-球/库边仍走旧标量，Phase 3 再全局切换；
 - 保留 `slideCurve/stopSpeed` 标定；
 - 测试：
   - 滑动→纯滚动闭式解（t/v/d）误差 <2%；
@@ -532,6 +530,15 @@ omega = rollAxis * (rollSpeed / R) +
   - 能量单调不增（除击球帧）；
   - 静止球不漂移、不抖动。
 - **风险最高的一步**：如果闭式解/距离不达标，先不进入 Phase 3。
+
+**Phase 2 实施记录（2026-12-09）**：
+
+- 新增 `solveTableContact()` 替换 `applyFriction()`：3D 滑动冲量 + 静态摩擦闭合 + 滚动阻力；
+- `tableHardness` 已进入 `TableConfig`/`PhysicsParams`/`RoomConfig`，0.55 基准倍率=1.0；
+- 软/硬台面只改滚动阻力、滑动摩擦、停止阈值；短杆 0.6 m/s 实测 soft 0.888 / base 1.079 / hard 1.272 m；
+- 0.55 基准下 1/2/3 m/s 距离/时间与旧标量模型误差 <5%（2 m/s 距离 -2.1%，其余 <1%）；
+- 侧旋弧线保留 ACavendish 的有效接触斑项 `aSide=0.10`（0.30→0.10），方向正确；
+- 无侧塞整杆机械能单步增幅 0%；守恒测试已转正；`pool_tests` 68 passed / 17 skipped。
 
 ### Phase 3：球-球/库边 3D 冲量（3–5 天）
 

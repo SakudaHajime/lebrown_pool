@@ -1902,6 +1902,7 @@ void App::updateCuePose(float dt) {
 
 void App::rebuildScene(bool resetTurn) {
     mTableConfig = makeTableConfig(mSceneMode, mSceneTolerance);
+    mTableConfig.tableHardness = std::clamp(mRoom.tableHardness, 0.0f, 1.0f);
     mSceneBalls = rackBalls(mTableConfig, mSnookerReds, mRackSeed);
     mScene.rebuildTable(mTableConfig);
     mScene.setClothType(mRoom.clothType);
@@ -1924,6 +1925,7 @@ void App::rebuildScene(bool resetTurn) {
     // reset() 会把物理参数还原为默认值，这里再叠加房间配置的台呢/库边参数。
     {
         PhysicsParams& params = mPhysics.params();
+        params.tableHardness = mTableConfig.tableHardness;
         // 台呢摩擦：非负倍率；为 0 时球几乎不停，给极小下限保证能结算。
         const float friction = std::max(0.0f, mRoom.clothFriction);
         params.slideScale = std::max(params.slideScale * friction, 1e-4f);

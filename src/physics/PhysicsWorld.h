@@ -128,6 +128,7 @@ struct PhysicsParams {
     float englishSpinSpeed = 2.0f;     // english.x = 1 时接触点侧旋表面速度 (m/s)
     float cushionRestitution = 0.75f;  // 球-库恢复系数（兜底，实际用 cushionRestCurve）
     float stopSpeed = 0.010f;          // 停止速度阈值 (m/s)
+    float tableHardness = 0.55f;       // 台面硬度 0..1（0=软，1=硬；0.55=基准）
     float gravity = 9.81f;
 };
 
@@ -268,7 +269,8 @@ private:
     float applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool jaw, float* outJt = nullptr);
     // 球心是否已越过某袋口的袋口线（进入袋喉）。
     bool insidePocketThroat(const glm::vec2& p, int pocketIndex) const;
-    void applyFriction(BallBody& ball, float dt) const;
+    // Phase 2：台面接触 3D 化（滑动/纯滚动/滚动阻力 + 有效侧旋弧线 + 软硬度）。
+    void solveTableContact(BallBody& ball, float dt) const;
     // 开球线越线记录（中八合法开球判定）。
     void trackLineCrossings();
     // 统一推送一条 Outcome 事件（容量上限、时间戳/杆号自动填充）。

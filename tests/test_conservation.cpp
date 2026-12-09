@@ -67,8 +67,7 @@ MomentumPair momentumAcrossBallBall() {
 
 }  // namespace
 
-TEST_CASE("守恒: 球-球碰撞前后总动量相等" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("守恒: 球-球碰撞前后总动量相等") {
     const MomentumPair pair = momentumAcrossBallBall();
     const glm::vec2 diff = pair.after - pair.before;
     MESSAGE("碰前 p=(" << pair.before.x << "," << pair.before.y << ")，碰后 p=(" << pair.after.x
@@ -76,8 +75,7 @@ TEST_CASE("守恒: 球-球碰撞前后总动量相等" * doctest::test_suite("3d
     CHECK(glm::length(diff) < 1e-5f);
 }
 
-TEST_CASE("守恒: 含碰库与碰球的整杆机械能单调不增" * doctest::test_suite("3d_target") *
-          doctest::skip()) {
+TEST_CASE("守恒: 含碰库与碰球的整杆机械能单调不增") {
     TableConfig config = makePoolConfig();
     const auto rack = rackBalls(config, 15, 0);
     PhysicsWorld world;

@@ -57,6 +57,8 @@ struct RoomConfig {
     // 台呢/台布：类型决定织纹贴图，摩擦倍率决定球速手感（1.0 = 基准，越小越快）。
     ClothType clothType = ClothType::Tapete;
     float clothFriction = 1.0f;   // 非负浮点：0 = 无摩擦（极滑），无上限手感
+    // 台面硬度 0..1：0=软（滚动阻力大、停得早），1=硬（快）；0.55=当前基准。
+    float tableHardness = 0.55f;
     // 库边参数（房间内可调）：回弹、吸能、抓球，均为非负倍率。
     float cushionBounce = 1.0f;   // 库边回弹倍率（越大越弹）
     float cushionDamping = 1.0f;  // 库边吸能倍率（越大越闷）

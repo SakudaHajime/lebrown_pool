@@ -156,6 +156,7 @@ glm::vec2 PhysicsWorld::linearMomentumForTest() const {
 void PhysicsWorld::reset(const TableConfig& config, const std::vector<BallSpec>& rack) {
     mConfig = config;
     mParams = PhysicsParams{};
+    mParams.tableHardness = config.tableHardness;
     mBallSet = BallSetSpec{};
 
     mBalls.clear();
@@ -702,78 +703,123 @@ void PhysicsWorld::integrate(float dt) {
             continue;
         }
         ball.p += ball.v * dt;
-        applyFriction(ball, dt);
+        solveTableContact(ball, dt);
     }
 }
 
-void PhysicsWorld::applyFriction(BallBody& ball, float dt) const {
+void PhysicsWorld::solveTableContact(BallBody& ball, float dt) const {
+    const float r = std::max(mConfig.ballRadius, 1e-5f);
+    const float inertia = 0.4f * kBallMass * r * r;
+    const glm::vec3 up{0.0f, 1.0f, 0.0f};
+    const glm::vec3 rc{0.0f, -r, 0.0f};  // 台面接触点（相对球心）
+
+    // 台面软硬度：以 0.55 为基准做分段线性，基准点三个倍率都精确等于 1.0。
+    const float h = std::clamp(mParams.tableHardness, 0.0f, 1.0f);
+    auto atBaseline = [h](float soft, float hard) {
+        if (h <= 0.55f) {
+            return soft + (1.0f - soft) * (h / 0.55f);
+        }
+        return 1.0f + (hard - 1.0f) * ((h - 0.55f) / 0.45f);
+    };
+    const float rollScaleH = atBaseline(1.35f, 0.80f);
+    const float slideScaleH = atBaseline(1.10f, 0.95f);
+    const float stopScaleH = atBaseline(1.50f, 0.80f);
+    const float ess = std::max(mParams.englishSpinSpeed, 0.1f);
+
+    // Phase 2：台面接触局部以 3D omega 计算；左右塞弧线仍保留“有效接触斑”项：
+    // 竖直侧旋 ω_y 与 r_c 平行，单点接触不会产生横向接触速度，弧线来自接触斑/倾轴。
+    glm::vec3 omega = omegaFromLegacy(ball, r, ess);
+    float side = ball.english.x;
+    if (std::fabs(side) > 0.05f) {
+        const float speed0 = glm::length(ball.v);
+        const glm::vec2 travel =
+            (speed0 > kEps) ? (ball.v / speed0) : ball.travel;
+        const glm::vec2 tangent{-travel.y, travel.x};
+        const glm::vec2 before = ball.v;
+        const float aSide = side * 0.10f;  // ACavendish 0.30 → 0.10
+        ball.v += tangent * (aSide * dt);
+
+        // 守恒：弧线加速做的功从侧旋能量里扣。
+        const float dKE = kBallMass * glm::dot(ball.v, ball.v - before);
+        const float eSpin = 0.2f * kBallMass * ess * ess * side * side;
+        if (dKE > 0.0f && eSpin > 1e-9f) {
+            const float ratio = std::min(1.0f, dKE / eSpin);
+            side *= std::sqrt(1.0f - ratio);
+        }
+        ball.english.x = side;
+        omega.y = ess * side / r;
+    }
+
+    glm::vec3 v3{ball.v.x, 0.0f, ball.v.y};
+    auto contactVelocity = [&]() { return v3 + glm::cross(omega, rc); };
+
+    glm::vec3 u = contactVelocity();
+    float slip = glm::length(u);
     float speed = glm::length(ball.v);
 
-    // 平动与自转都足够小才算真正停下。
-    if (speed <= kEps && std::fabs(ball.rollSpeed) <= kEps) {
-        ball.v = glm::vec2{0.0f};
-        ball.rollSpeed = 0.0f;
-        ball.spin = 0.0f;
-        return;
-    }
-
-    // 球从静止被撞出时自转轴尚未建立：先把运动方向定为参考轴，
-    // 否则自转永远无法沿运动方向建立，球会被滑动摩擦一路“粘”住。
-    if (std::fabs(ball.rollSpeed) < kEps && speed > kEps) {
-        ball.travel = ball.v / speed;
-    }
-
-    // 左右塞：侧旋让球路持续弯曲（弧线球），不只在滑移相位；
-    // 侧旋随滚动缓慢消耗（时间常数约 2.5 s），不会无限偏。
-    glm::vec2 slip = ball.v - ball.travel * ball.rollSpeed;
-    if (std::fabs(ball.english.x) > kEps) {
-        const glm::vec2 tangent{-ball.travel.y, ball.travel.x};
-        const float aSide = ball.english.x * 0.30f;  // m/s²（每单位侧塞）
-        ball.v += tangent * (aSide * dt);
-        ball.english.x *= std::exp(-dt / 2.5f);
-        slip = ball.v - ball.travel * ball.rollSpeed;
-    }
-
-    speed = glm::length(ball.v);
-    const float slipNow = glm::length(slip);
-
-    if (slipNow > kSlipEps) {
-        // ---- 滑动相位：接触点相对台布有滑移，按 μs 减速平动，同时加速自转 ----
-        const float mu = mParams.slideCurve.at(speed) * mParams.slideScale;
+    if (slip > kSlipEps && speed > kEps) {
+        // ---- 滑动相位：3D 接触冲量；等价于旧标量模型的 v 减速 + 自转加速 ----
+        const float mu =
+            mParams.slideCurve.at(speed) * mParams.slideScale * slideScaleH;
         const float dv = mu * mParams.gravity * dt;
-        const glm::vec2 sHat = slip / slipNow;
-        ball.v -= sHat * dv;
-        // 刚体球：接触点滑移以 (7/2)μg 收敛，其中 (5/2)μg 转化为自转。
-        ball.rollSpeed += 2.5f * dv * glm::dot(sHat, ball.travel);
+        const glm::vec3 J = (u / slip) * (-kBallMass * dv);
+        v3 += J / kBallMass;
+        omega += glm::cross(rc, J) / inertia;
+        ball.v = glm::vec2{v3.x, v3.z};
 
-        // 滑移已闭合时直接吸附为纯滚动，避免数值抖动。
-        const glm::vec2 remain = ball.v - ball.travel * ball.rollSpeed;
-        if (glm::length(remain) < kSlipEps) {
-            const float vAlong = glm::dot(ball.v, ball.travel);
-            ball.rollSpeed = vAlong;
-            ball.v = ball.travel * vAlong;
+        // 滑移已闭合时吸附为纯滚动，避免数值抖动。
+        const glm::vec3 u2 = contactVelocity();
+        if (glm::length(u2) < kSlipEps) {
+            const glm::vec3 Js = -u2 * (2.0f / 7.0f * kBallMass);
+            v3 += Js / kBallMass;
+            omega += glm::cross(rc, Js) / inertia;
+            ball.v = glm::vec2{v3.x, v3.z};
         }
-    } else {
-        // ---- 纯滚动：自转与平动一致，只受很小的滚动阻力 μr ----
+    } else if (speed > kEps) {
+        // ---- 纯滚动：静态摩擦闭合接触点速度，再按 μr 减速 ----
+        if (slip > 1e-9f) {
+            const glm::vec3 Js = -u * (2.0f / 7.0f * kBallMass);
+            v3 += Js / kBallMass;
+            omega += glm::cross(rc, Js) / inertia;
+            ball.v = glm::vec2{v3.x, v3.z};
+        }
         speed = glm::length(ball.v);
         if (speed > kEps) {
-            ball.travel = ball.v / speed;
-            const float mu = mParams.rollCurve.at(speed) * mParams.rollScale;
+            const glm::vec2 travel = ball.v / speed;
+            const float mu =
+                mParams.rollCurve.at(speed) * mParams.rollScale * rollScaleH;
             speed = std::max(0.0f, speed - mu * mParams.gravity * dt);
-            ball.v = ball.travel * speed;
-            ball.rollSpeed = speed;
+            ball.v = travel * speed;
+            // 保留竖直侧旋；滚动分量随新速度重建。
+            const glm::vec3 rollAxis =
+                glm::cross(up, glm::vec3{travel.x, 0.0f, travel.y});
+            const float sideOmega = glm::dot(omega, up);
+            omega = rollAxis * (speed / r) + up * sideOmega;
         }
+    } else if (slip > 1e-9f) {
+        // 平动已停但仍有自转：静态摩擦把它转成平动/耗散。
+        const glm::vec3 Js = -u * (2.0f / 7.0f * kBallMass);
+        v3 += Js / kBallMass;
+        omega += glm::cross(rc, Js) / inertia;
+        ball.v = glm::vec2{v3.x, v3.z};
     }
 
-    if (glm::length(ball.v) <= mParams.stopSpeed &&
-        std::fabs(ball.rollSpeed) <= mParams.stopSpeed) {
+    // 侧旋衰减（2.5 s），然后回写旧标量缓存。
+    omega.y *= std::exp(-dt / 2.5f);
+    ball.omega = omega;
+    syncLegacyFromOmega(ball, r, ess);
+
+    const float effectiveStop = mParams.stopSpeed * stopScaleH;
+    if (glm::length(ball.v) <= effectiveStop &&
+        std::fabs(ball.rollSpeed) <= effectiveStop) {
         ball.v = glm::vec2{0.0f};
         ball.rollSpeed = 0.0f;
         ball.spin = 0.0f;
-        return;
+        ball.english = glm::vec2{0.0f};
+        ball.omega = glm::vec3{0.0f};
+    } else {
+        ball.spin = ball.rollSpeed / r;
     }
-
-    ball.spin = ball.rollSpeed / mConfig.ballRadius;
 }
 
 void PhysicsWorld::resolveBallBall() {
@@ -1000,7 +1046,7 @@ float PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool
         ball.english.x *= 0.70f;
     }
 
-    // 碰库只改变平动方向，保留已有自转（高低塞/滚动惯性）；残留滑移交给 applyFriction 回落。
+    // 碰库只改变平动方向，保留已有自转（高低塞/滚动惯性）；残留滑移交给 solveTableContact 回落。
     const float postSpeed = glm::length(ball.v);
     if (postSpeed > kEps) {
         ball.travel = ball.v / postSpeed;
