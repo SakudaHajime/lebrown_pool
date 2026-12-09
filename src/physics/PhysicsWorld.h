@@ -70,6 +70,13 @@ struct FrictionCurve {
     float at(float speed) const;
 };
 
+// 球组材质参数（Phase 1.5 提供 API；Phase 3 起 applyBallBallContact 改为读取这里，
+// 届时 App/调试滑杆需要同步 setBallSet）。
+struct BallSetSpec {
+    float restitution = 0.95f;   // 球-球法向恢复系数
+    float frictionScale = 1.0f;  // 球-球切向摩擦倍率（甩球/传旋）
+};
+
 struct PhysicsParams {
     // 默认值取自外部参考台布参数（860 规格，slide.dynamic / roll.dynamic）。
     FrictionCurve slideCurve{{glm::vec2{0.0f, 0.160f}, glm::vec2{0.1f, 0.205f},
@@ -106,6 +113,18 @@ struct PhysicsParams {
     float ballFrictionMu1 = 0.120f;    // 切向摩擦高速度端
     float ballFrictionExp = 1.09f;     // 摩擦随速度衰减指数
     float ballThrowScale = 1.0f;       // 甩球强度整体倍率（0 = 关闭，回退旧手感）
+    // Phase 1.5：以下字段先进入参数表，Phase 2/3/4 才接入解算。
+    // 台面约束下竖直滑移转成摩擦冲量的比例（Phase 3）。
+    float contactVerticalSlipScale = 0.02f;
+    // squirt 端质量模型（Phase 4）。
+    float cueBallMass = 170.0f;   // g
+    float cueEndMass = 180.0f;    // g
+    float cueSquirtGain = 0.093f; // english=1.0 时约 2.5°
+    // 库边-滚动自转耦合（Phase 3）。
+    float cushionSpinCoupling = 0.12f;
+    float cushionSpinRestLoss = 0.08f;
+    float cushionSpinGrip = 0.10f;
+    float cushionAngleLoss = 0.15f;
     float englishSpinSpeed = 2.0f;     // english.x = 1 时接触点侧旋表面速度 (m/s)
     float cushionRestitution = 0.75f;  // 球-库恢复系数（兜底，实际用 cushionRestCurve）
     float stopSpeed = 0.010f;          // 停止速度阈值 (m/s)
@@ -213,6 +232,15 @@ public:
     const PhysicsParams& params() const { return mParams; }
     float ballRadius() const { return mConfig.ballRadius; }
 
+    // Phase 1.5：球组材质（默认 0.95/1.0，与当前行为一致）。
+    void setBallSet(const BallSetSpec& ballSet) { mBallSet = ballSet; }
+    const BallSetSpec& ballSet() const { return mBallSet; }
+    // TP A-14 的碰撞致偏（throw）解析角，仅测试/标定用，不参与解算。
+    float throwAngleForTest(float v, float omegaX, float phi) const;
+    // 只读：机械能（平动 + 滚动自转）与线动量，供守恒测试使用。
+    double mechanicalEnergyForTest() const;
+    glm::vec2 linearMomentumForTest() const;
+
     // Phase 1（3D 化桥接）：从旧标量场派生 3D 角速度；只用于镜像/测试，不参与解算。
     // 滚动轴符号与 App 的球面旋转一致：rollAxis = cross(up, travel)。
     static glm::vec3 omegaFromLegacy(const BallBody& ball, float radius,
@@ -252,6 +280,7 @@ private:
     std::vector<Pocket> mPockets;
     std::vector<Jaw> mJaws;
     PhysicsParams mParams;
+    BallSetSpec mBallSet;
     ShotLog mLog;
     int mShotCount = 0;  // 本局已击杆数（shotNo = mShotCount）
     std::vector<OutcomeEvent> mEvents;

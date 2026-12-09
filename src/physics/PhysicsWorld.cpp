@@ -110,9 +110,53 @@ void PhysicsWorld::sync3DState(float dt) {
     }
 }
 
+float PhysicsWorld::throwAngleForTest(float v, float omegaX, float phi) const {
+    const float r = mConfig.ballRadius;
+    const float sinPhi = std::sin(phi);
+    const float cosPhi = std::cos(phi);
+    const float vRel = std::sqrt((v * sinPhi) * (v * sinPhi) +
+                                 (r * omegaX * cosPhi) * (r * omegaX * cosPhi));
+    if (vRel < 1e-6f || cosPhi < 1e-6f) {
+        return 0.0f;
+    }
+    // Marlow 指数摩擦（TP A-14 §3.2）。
+    const float mu = mParams.ballFrictionMu0 +
+                     (mParams.ballFrictionMu1 - mParams.ballFrictionMu0) *
+                         std::exp(-mParams.ballFrictionExp * vRel);
+    const float ratio = std::min(mu * v * cosPhi / vRel, 1.0f / 7.0f);
+    return std::atan(ratio * (v * sinPhi) / (v * cosPhi));
+}
+
+double PhysicsWorld::mechanicalEnergyForTest() const {
+    const double m = kBallMass;
+    const double r = mConfig.ballRadius;
+    const double inertia = 0.4 * m * r * r;  // 2/5 mR²
+    double energy = 0.0;
+    for (const BallBody& ball : mBalls) {
+        if (!ball.active) {
+            continue;
+        }
+        const double v = static_cast<double>(glm::length(ball.v));
+        const double omega = static_cast<double>(ball.rollSpeed) / r;
+        energy += 0.5 * m * v * v + 0.5 * inertia * omega * omega;
+    }
+    return energy;
+}
+
+glm::vec2 PhysicsWorld::linearMomentumForTest() const {
+    glm::vec2 momentum{0.0f};
+    for (const BallBody& ball : mBalls) {
+        if (ball.active) {
+            momentum += ball.v * kBallMass;
+        }
+    }
+    return momentum;
+}
+
 void PhysicsWorld::reset(const TableConfig& config, const std::vector<BallSpec>& rack) {
     mConfig = config;
     mParams = PhysicsParams{};
+    mBallSet = BallSetSpec{};
 
     mBalls.clear();
     mBalls.reserve(rack.size());
