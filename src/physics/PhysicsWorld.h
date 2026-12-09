@@ -22,12 +22,12 @@ struct BallBody {
     glm::vec3 color{1.0f};
     glm::vec2 p{0.0f};     // 台面坐标 (x, z)
     glm::vec2 v{0.0f};
-    glm::vec2 travel{1.0f, 0.0f};  // 最近一次运动方向（球停下后仍用于自转结算）
-    float spin = 0.0f;     // 滚动角速度（rad/s，仅供表现）
-    float rollSpeed = 0.0f;  // 自转等效线速度 ωR（沿运动方向，带符号）
-    glm::vec2 english{0.0f};  // 仅母球：x=左右塞(-1..1)，y=高低塞(-1..1)
-    // Phase 1（3D 化桥接）：omega 目前由 rollSpeed/travel/english 镜像，不参与解算；
-    // orientation 由 omega 积分，供后续渲染/诊断使用。Phase 2 起 omega 转为权威。
+    glm::vec2 travel{1.0f, 0.0f};  // 最近一次运动方向（Phase 6：omega 的派生缓存）
+    float spin = 0.0f;     // 滚动角速度（rad/s，Phase 6：rollSpeed/R 的派生缓存）
+    float rollSpeed = 0.0f;  // 自转等效线速度 ωR（沿运动方向，带符号；派生缓存）
+    glm::vec2 english{0.0f};  // 仅母球：x=左右塞（omega 派生），y=高低塞输入缓存
+    // Phase 6：omega 为权威状态；travel/spin/rollSpeed/english.x 只由
+    // syncLegacyFromOmega() 或标量输入桥接维护，业务代码只读，不要直接写。
     glm::vec3 omega{0.0f};    // 3D 角速度 (rad/s，世界坐标)
     glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};  // 3D 朝向
     bool active = true;    // 是否仍在台面上

@@ -96,14 +96,12 @@ void PhysicsWorld::syncLegacyFromOmega(BallBody& ball, float radius,
 }
 
 void PhysicsWorld::sync3DState(float dt) {
-    const float r = mConfig.ballRadius;
     for (BallBody& ball : mBalls) {
         if (!ball.active) {
             ball.omega = glm::vec3{0.0f};
             continue;
         }
-        ball.omega = omegaFromLegacy(ball, r, mParams.englishSpinSpeed);
-        // q_dot = 0.5 * quat(0, omega) * q；小步长一阶积分后归一化即可。
+        // Phase 6：omega 已由台面/碰撞求解器维护，这里只积分朝向。
         const glm::quat wq{0.0f, ball.omega.x, ball.omega.y, ball.omega.z};
         const glm::quat q = ball.orientation + (0.5f * dt) * (wq * ball.orientation);
         ball.orientation = glm::normalize(q);
@@ -741,9 +739,9 @@ void PhysicsWorld::solveTableContact(BallBody& ball, float dt) const {
     const float stopScaleH = atBaseline(1.50f, 0.80f);
     const float ess = std::max(mParams.englishSpinSpeed, 0.1f);
 
-    // Phase 2：台面接触局部以 3D omega 计算；左右塞弧线仍保留“有效接触斑”项：
+    // Phase 6：台面接触直接使用权威 omega；左右塞弧线仍保留“有效接触斑”项：
     // 竖直侧旋 ω_y 与 r_c 平行，单点接触不会产生横向接触速度，弧线来自接触斑/倾轴。
-    glm::vec3 omega = omegaFromLegacy(ball, r, ess);
+    glm::vec3 omega = ball.omega;
     float side = ball.english.x;
     if (std::fabs(side) > 0.05f) {
         const float speed0 = glm::length(ball.v);
@@ -882,10 +880,7 @@ void PhysicsWorld::applyBallBallContact(int i, int j, const glm::vec2& n, float 
         const glm::vec3 rA = n3 * r;
         const glm::vec3 rB = -n3 * r;
 
-        // Phase 3（过渡）：先由旧标量刷新 omega，再用 3D 接触点计算冲量。
-        a.omega = omegaFromLegacy(a, r, ess);
-        b.omega = omegaFromLegacy(b, r, ess);
-
+        // Phase 6：omega 为权威状态，不再从旧标量刷新。
         const glm::vec3 va{a.v.x, 0.0f, a.v.y};
         const glm::vec3 vb{b.v.x, 0.0f, b.v.y};
         const glm::vec3 u = (va + glm::cross(a.omega, rA)) -

@@ -86,7 +86,7 @@ TEST_CASE("3D桥接: 纯侧旋、无平动时也应能回写 english.x") {
     CHECK(near(ball.english.x, 0.4f));
 }
 
-TEST_CASE("3D桥接: 每个子步后 omega 镜像与四元数归一化") {
+TEST_CASE("3D桥接: omega 权威、legacy 缓存一致与四元数归一化") {
     const TableConfig config =
         makeTableConfig(GameMode::ChineseEightBall, PocketTolerance::Standard);
     std::vector<BallSpec> rack;
@@ -109,14 +109,17 @@ TEST_CASE("3D桥接: 每个子步后 omega 镜像与四元数归一化") {
     }
 
     const BallBody& ball = world.balls()[cueIndex];
-    const glm::vec3 expected =
-        PhysicsWorld::omegaFromLegacy(ball, config.ballRadius,
-                                      world.params().englishSpinSpeed);
-    CHECK(glm::length(ball.omega - expected) < 1e-5f);
     CHECK(near(glm::length(ball.orientation), 1.0f, 1e-4f));
     // 朝向应已从单位四元数转开（纯滚动/侧旋都会转）。
     CHECK(std::fabs(glm::dot(ball.orientation, glm::quat{1.0f, 0.0f, 0.0f, 0.0f})) <
           0.99999f);
+
+    // Phase 6：omega 是权威；旧标量缓存应与 omega 投影一致。
+    BallBody projected = ball;
+    PhysicsWorld::syncLegacyFromOmega(projected, config.ballRadius,
+                                      world.params().englishSpinSpeed);
+    CHECK(near(projected.rollSpeed, ball.rollSpeed, 1e-4f));
+    CHECK(near(projected.english.x, ball.english.x, 1e-4f));
 
     for (int c = 0; c < 3; ++c) {
         CHECK(std::isfinite(ball.omega[c]));

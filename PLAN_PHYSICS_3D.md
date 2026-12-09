@@ -27,6 +27,21 @@
 - 不改变规则层（`ModeRules`）的判定接口；
 - 不重写联机协议，除非状态快照必须变更（见 §4 Phase 5）。
 
+### 0.2 实施进度（2026-12-09）
+
+| Phase | 状态 | 说明 |
+|---|---|---|
+| 0 基线 | 完成 | 性能/守恒/事件基线 |
+| 1 状态桥接 | 完成 | `BallBody.omega/orientation` |
+| 1.5 ACavendish 验收 | 完成 | 6 个测试文件、test APIs |
+| 2 台面接触 | 完成 | `solveTableContact` + `tableHardness` |
+| 3 球-球/库边 | 完成 | 3D 冲量、库边耦合、事件法线 |
+| 4 3D 击球 | 完成 | squirt + 3D omega |
+| 5 表现/联机 | 完成 | 袋口规范、台布解耦、UI、协议 v12 |
+| 6 清理/调参 | 清理完成 | `omega` 权威；`rollCurve` 等调参待试打 |
+
+> 当前在 `feature/physics-3d` 分支，`main` 尚未合并。
+
 ---
 
 ## 1. 现状盘点
@@ -624,6 +639,15 @@ omega = rollAxis * (rollSpeed / R) +
 - 性能基准（16 球开球 240Hz < 1.5× 当前）；
 - 试打调参：库边 e、squirt gain、rolling resistance、摩擦曲线；
 - 文档更新（本计划 + PHYSICS_ACAVENDISH_CHANGES.md 的 3D 部分）。
+
+**Phase 6 实施记录（2026-12-09）**：
+
+- `omega` 变为权威：`solveTableContact` / `applyBallBallContact` 直接读写 `ball.omega`，`sync3DState` 只积分朝向；
+- `travel/spin/rollSpeed/english.x` 降级为派生缓存，由 `syncLegacyFromOmega()` 或标量输入桥接维护；
+- 库边仍保留标量桥接（`applyCushionImpulse` 末尾写回 `omega`）；完整库边 3D 冲量留后续；
+- `rollCurve` 仍为旧 0.0085–0.0099；ACavendish 0.010–0.012 需要试打后再调，避免同时改变台面+库边无法定位；
+- `pool_tests` 85 passed / 0 skipped；16 球开球约 0.086 ms/步；
+- 分支 `feature/physics-3d` 已具备合并条件；合并前建议实机试打一轮，确认软硬度/库边/侧旋手感。
 
 ---
 
