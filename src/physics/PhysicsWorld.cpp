@@ -59,6 +59,57 @@ void PhysicsWorld::pushOutcome(OutcomeEvent event) {
     mEvents.push_back(event);
 }
 
+glm::vec3 PhysicsWorld::omegaFromLegacy(const BallBody& ball, float radius,
+                                        float englishSpinSpeed) {
+    const float r = std::max(radius, 1e-5f);
+    const glm::vec3 up{0.0f, 1.0f, 0.0f};
+    glm::vec3 travel{ball.travel.x, 0.0f, ball.travel.y};
+    const float travelLen = glm::length(travel);
+    travel = (travelLen > kEps) ? travel / travelLen : glm::vec3{1.0f, 0.0f, 0.0f};
+    // 当前 App 的滚动轴符号：travel=+x 时 omega_z<0，保证纯滚动接触速度 v+ω×r=0。
+    const glm::vec3 rollAxis = glm::cross(up, travel);
+    return rollAxis * (ball.rollSpeed / r) +
+           up * (englishSpinSpeed * ball.english.x / r);
+}
+
+void PhysicsWorld::syncLegacyFromOmega(BallBody& ball, float radius,
+                                       float englishSpinSpeed) {
+    const float r = std::max(radius, 1e-5f);
+    const glm::vec3 up{0.0f, 1.0f, 0.0f};
+
+    glm::vec3 travel{ball.v.x, 0.0f, ball.v.y};
+    float travelLen = glm::length(travel);
+    if (travelLen > kEps) {
+        travel /= travelLen;
+        ball.travel = glm::vec2{travel.x, travel.z};
+    } else {
+        travel = glm::vec3{ball.travel.x, 0.0f, ball.travel.y};
+        travelLen = glm::length(travel);
+        travel = (travelLen > kEps) ? travel / travelLen : glm::vec3{1.0f, 0.0f, 0.0f};
+    }
+
+    const glm::vec3 rollAxis = glm::cross(up, travel);
+    ball.rollSpeed = glm::dot(ball.omega, rollAxis) * r;
+    ball.english.x = std::clamp(
+        glm::dot(ball.omega, up) * r / std::max(englishSpinSpeed, 0.1f), -1.0f, 1.0f);
+    ball.spin = ball.rollSpeed / r;
+}
+
+void PhysicsWorld::sync3DState(float dt) {
+    const float r = mConfig.ballRadius;
+    for (BallBody& ball : mBalls) {
+        if (!ball.active) {
+            ball.omega = glm::vec3{0.0f};
+            continue;
+        }
+        ball.omega = omegaFromLegacy(ball, r, mParams.englishSpinSpeed);
+        // q_dot = 0.5 * quat(0, omega) * q；小步长一阶积分后归一化即可。
+        const glm::quat wq{0.0f, ball.omega.x, ball.omega.y, ball.omega.z};
+        const glm::quat q = ball.orientation + (0.5f * dt) * (wq * ball.orientation);
+        ball.orientation = glm::normalize(q);
+    }
+}
+
 void PhysicsWorld::reset(const TableConfig& config, const std::vector<BallSpec>& rack) {
     mConfig = config;
     mParams = PhysicsParams{};
@@ -304,6 +355,8 @@ bool PhysicsWorld::strikeCue(const glm::vec2& dir, float speed, const glm::vec2&
     if (sinT > 0.0f) {
         ball.english.x = std::clamp(eng.x * (1.0f + 0.8f * sinT), -0.95f, 0.95f);
     }
+    // Phase 1：出杆后立即把旧标量镜像成 omega，便于测试/诊断在首个子步前读到一致状态。
+    ball.omega = omegaFromLegacy(ball, mConfig.ballRadius, mParams.englishSpinSpeed);
     return true;
 }
 
@@ -335,6 +388,7 @@ bool PhysicsWorld::placeCueBall(const glm::vec2& pos) {
     ball.spin = 0.0f;
     ball.rollSpeed = 0.0f;
     ball.english = glm::vec2{0.0f};
+    ball.omega = glm::vec3{0.0f};
     ball.active = true;
     return true;
 }
@@ -382,6 +436,7 @@ bool PhysicsWorld::restoreBall(int index, const glm::vec2& pos) {
     ball.spin = 0.0f;
     ball.rollSpeed = 0.0f;
     ball.english = glm::vec2{0.0f};
+    ball.omega = glm::vec3{0.0f};
     ball.active = true;
     return true;
 }
@@ -396,6 +451,7 @@ void PhysicsWorld::applyBallState(int index, const glm::vec2& pos, bool active) 
     ball.spin = 0.0f;
     ball.rollSpeed = 0.0f;
     ball.english = glm::vec2{0.0f};
+    ball.omega = glm::vec3{0.0f};
     ball.active = active;
 }
 
@@ -493,6 +549,7 @@ AimPreview PhysicsWorld::previewAim(const glm::vec2& dir) const {
 }
 
 bool PhysicsWorld::allStopped() const {
+    // Phase 1：omega 只是旧标量的镜像，停止判定保持原行为；Phase 2 起把 |omega| 纳入。
     for (const BallBody& ball : mBalls) {
         if (!ball.active) {
             continue;
@@ -561,6 +618,11 @@ void PhysicsWorld::step(float dt) {
         }
         capturePockets();
     }
+
+    // Phase 1（3D 桥接）：整个 step 结束后把旧标量镜像成 omega 并积分朝向。
+    // 这里放在子步外是为了控制开销（orientation 仅诊断/表现用）；
+    // Phase 2 起 omega 变成权威状态后再改为每个子步内更新。
+    sync3DState(dt);
 }
 
 void PhysicsWorld::trackLineCrossings() {

@@ -3,12 +3,15 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include "game/TableConfig.h"
 
-// M2 物理核心（严格 2D）：
-// - 球在 XZ 平面内运动，球心高度恒为球半径，无跳球、无出台。
-// - 球-球：每个子步做圆形重叠检测 + 法向冲量（切向甩球留到 M5）。
+// 物理核心（平面约束 3D 刚体，Phase 1 桥接）：
+// - 平动仍严格在 XZ 平面内：球心高度恒为球半径，无跳球、无出台。
+// - 转动开始升级为完整 3D：BallBody 增加 omega/orientation；
+//   Phase 1 中 omega 仍由旧 rollSpeed/english 镜像，不参与解算。
+// - 球-球：每个子步做圆形重叠检测 + 法向冲量。
 // - 球-库：圆-线段最近点检测，法向反弹；袋口处库边线段留缺口。
 // - 落袋：袋口捕获圆 + 越过库线判定；越过库线只可能发生在缺口处。
 // - 摩擦（对齐外部参考台布参数）：接触点滑移速度 slip = v - ωR，
@@ -23,6 +26,10 @@ struct BallBody {
     float spin = 0.0f;     // 滚动角速度（rad/s，仅供表现）
     float rollSpeed = 0.0f;  // 自转等效线速度 ωR（沿运动方向，带符号）
     glm::vec2 english{0.0f};  // 仅母球：x=左右塞(-1..1)，y=高低塞(-1..1)
+    // Phase 1（3D 化桥接）：omega 目前由 rollSpeed/travel/english 镜像，不参与解算；
+    // orientation 由 omega 积分，供后续渲染/诊断使用。Phase 2 起 omega 转为权威。
+    glm::vec3 omega{0.0f};    // 3D 角速度 (rad/s，世界坐标)
+    glm::quat orientation{1.0f, 0.0f, 0.0f, 0.0f};  // 3D 朝向
     bool active = true;    // 是否仍在台面上
 };
 
@@ -206,9 +213,18 @@ public:
     const PhysicsParams& params() const { return mParams; }
     float ballRadius() const { return mConfig.ballRadius; }
 
+    // Phase 1（3D 化桥接）：从旧标量场派生 3D 角速度；只用于镜像/测试，不参与解算。
+    // 滚动轴符号与 App 的球面旋转一致：rollAxis = cross(up, travel)。
+    static glm::vec3 omegaFromLegacy(const BallBody& ball, float radius,
+                                     float englishSpinSpeed);
+    // 反向：从 omega 回写 rollSpeed/english.x/travel/spin（Phase 2+ 逐步使用）。
+    static void syncLegacyFromOmega(BallBody& ball, float radius, float englishSpinSpeed);
+
 private:
     void buildColliders();
     void integrate(float dt);
+    // Phase 1：每个 step() 末把旧标量镜像成 omega，并积分 orientation。
+    void sync3DState(float dt);
     void resolveBallBall();
     // P2：预测解算（用 p + v·h 预测步末位置，只改速度不改位置）。返回是否施加了冲量。
     bool resolveBallBallPredictive(float h);

@@ -82,6 +82,7 @@ add_executable(pool_tests
     tests/test_physics_predictive.cpp
     tests/test_physics_perf.cpp
     tests/test_pocket_animator.cpp
+    tests/test_physics3d_state.cpp
     src/game/rules/ModeRules.cpp
     src/game/TableConfig.cpp
     src/game/PocketAnimator.cpp
