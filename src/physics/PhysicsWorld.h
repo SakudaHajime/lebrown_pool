@@ -93,6 +93,7 @@ struct PhysicsParams {
     float rollScale = 1.0f;            // 滚动阻力整体倍率
     float cushionMultiplier = 1.0f;    // 库边吸能倍率，作为恢复曲线的除数
     float cushionFriction = 0.20f;     // 库边摩擦系数（Phase 3：ACavendish μ≈0.2）
+    float cushionAngleLoss = 0.15f;    // 斜碰额外法向吸能（0=关闭；作为 3D 冲量外的库边材料项）
     float jawFriction = 0.30f;         // 牙口切向抓力（大于库边，球“闷”在牙上）
     float jawRadiusScale = 0.14f;      // 牙口圆弧半径 = 0.14R（袋角圆润度，别太大否则袋口变窄）
     // 落袋判据：球心越过台面边界（离开台面平面）才算落袋；球心仍在台面内时

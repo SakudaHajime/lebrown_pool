@@ -11,6 +11,8 @@ public:
     int accumulate(double dtSeconds);
 
     double stepSeconds() const { return mStep; }
+    // 当前累加器余量占固定步长的比例（0..1），渲染层可用于插值/外推。
+    double alpha() const { return mStep > 0.0 ? mAccumulator / mStep : 0.0; }
     void reset() { mAccumulator = 0.0; }
 
 private:

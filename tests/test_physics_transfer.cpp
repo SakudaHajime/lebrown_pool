@@ -173,13 +173,15 @@ TEST_CASE("物理-球组: 恢复系数降低使目标球出射更慢") {
     CHECK(damped / full < 0.85f);
 }
 
-TEST_CASE("物理-库边: 无摩擦时斜碰只按恢复系数改变法向速度") {
+TEST_CASE("物理-库边: 斜碰额外角度吸能保留为材料项") {
     const CushionHit head = hitLeftCushion(glm::vec2{-1.0f, 0.0f}, 3.0f);
     const CushionHit oblique = hitLeftCushion(glm::vec2{-1.0f, -1.0f}, 3.0f);
 
     REQUIRE(head.vnIn > 0.0f);
     REQUIRE(oblique.vnIn > 0.0f);
     CHECK(head.vnOut / head.vnIn == doctest::Approx(0.75f));
-    CHECK(oblique.vnOut / oblique.vnIn == doctest::Approx(0.75f));
+    // 45° 入射：restitution *= 1 - 0.15 * tanθ = 0.6375。
+    CHECK(oblique.vnOut / oblique.vnIn == doctest::Approx(0.6375f));
+    CHECK(oblique.vnOut / oblique.vnIn < head.vnOut / head.vnIn * 0.9f);
     CHECK(oblique.vtOut == doctest::Approx(oblique.vtIn));
 }

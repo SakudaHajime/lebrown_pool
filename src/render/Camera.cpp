@@ -45,8 +45,8 @@ void Camera::setMinDistance(float meters) {
 }
 
 void Camera::zoom(float scrollAmount) {
-    // 指数缩放，滚轮向上放大。
-    mDistance *= std::pow(1.12f, -scrollAmount);
+    // 指数缩放，滚轮向上放大；每格 1.25 倍（原 1.12 倍，聚焦更容易拉近）。
+    mDistance *= std::pow(1.25f, -scrollAmount);
     mDistance = std::max(mMinDistance, std::min(20.0f, mDistance));
     recompute();
 }

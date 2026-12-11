@@ -156,6 +156,9 @@ private:
     // 球杆避让角：杆身沿 -dir 是否会穿库边/其它球，需要抬高杆尾多少（0..60°）。
     float cueClearancePitch(const glm::vec2& pos, const glm::vec2& dir, const glm::vec2& spin,
                             float pull) const;
+    // 严格限位：杆身近端是否真的能从母球后方塞进现有缝隙（球-库、球-球、袋口）。
+    bool cueFitsClearance(const glm::vec2& pos, const glm::vec2& dir, const glm::vec2& spin,
+                          float pull) const;
     void updateSfx();
     void evaluateShot();
     bool cursorOnTable(glm::vec2& out) const;
@@ -267,6 +270,7 @@ private:
     glm::vec2 mSpin{0.0f};       // 加塞 x=左右、y=高低，-1..1
     float mCueTilt = 0.0f;       // 扎杆：杆面与台面夹角（弧度，0=水平，>0 抬杆尾向下扎）
     float mCueClearancePitch = 0.0f;  // 渲染用：为避开库边/其它球而自动抬杆的角度
+    bool mCueBlocked = false;         // 近端杆身无法塞进当前缝隙（严格限位）
     bool mOverview = false;
     double mFollowTimer = 0.0;
     bool mWasMoving = false;

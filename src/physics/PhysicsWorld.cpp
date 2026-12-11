@@ -1012,6 +1012,11 @@ float PhysicsWorld::applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool
                                ? 0.75f
                                : mParams.cushionRestCurve.at(vnIn);
         restitution = std::clamp(base / std::max(mParams.cushionMultiplier, kEps), 0.45f, 0.95f);
+        // 库边材料项：斜碰比正碰额外吸能。保留在 3D 冲量之外，便于单独调参。
+        const glm::vec2 vtIn = ball.v - n * glm::dot(ball.v, n);
+        const float tanTheta = glm::length(vtIn) / std::max(vnIn, 1e-4f);
+        restitution *= 1.0f -
+                       mParams.cushionAngleLoss * std::clamp(tanTheta, 0.0f, 1.0f);
     }
 
     // 冲量按单位质量计算。平动约束在台面内，自转保留三个自由度。

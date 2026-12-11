@@ -113,14 +113,15 @@ bool active;
 | `contactVerticalSlipScale` | 0.02 | 注释里的 0.35 是旧值，以 0.02 为准 |
 | `cueEndMass` | 180 g | squirt 端质量模型；球质量改用 `TableConfig::ballMass` |
 | `cueSquirtGain` | 0.093 | english=1 约 2.5°（击球限幅 0.8 → ~2.0°） |
-| `cushionSpin* / AngleLoss` | 已删除 | 由 3D 库鼻接触冲量替代（2026-12-12） |
+| `cushionSpin*` | 已删除 | 由 3D 库鼻接触冲量替代（2026-12-12） |
+| `cushionAngleLoss` | 0.15 | 保留为 3D 冲量外的斜碰材料项 |
 | `rollingAccuracy` | 1.0 | 默认不漂移；预留 ShootersPool 风格属性 |
 | `tableHardness` | **0.55（本计划新增）** | 0 软 / 1 硬；0.55 = 当前基准 |
 | 中式八球袋口 | 85 / 88 mm（休闲 105 / 98） | 中袋原 100/120 |
 | 九球袋口 | 115 / 128 mm（休闲 125 / 138） | WPA 区间取中值 |
 | 角袋斜切 | run 0.048 / depth 0.038 | 内角 ≈141.63° |
 
-> 2026-12-12 归并后：`cueBallMass` 删除，改用按模式的 `TableConfig::ballMass`；`cushionSpinCoupling/RestLoss/Grip/AngleLoss` 删除，库边改由 `cushionNoseHeight` 的 3D 接触冲量产生；袋牙漏斗/软接/斜切慢球吸收也已删除。
+> 2026-12-12 归并后：`cueBallMass` 删除，改用按模式的 `TableConfig::ballMass`；`cushionSpinCoupling/RestLoss/Grip` 删除，库边改由 `cushionNoseHeight` 的 3D 接触冲量产生，并保留 `cushionAngleLoss=0.15` 作为斜碰材料项；袋牙漏斗/软接/斜切慢球吸收也已删除。
 
 ### 1.5.3 验收基准（3D 实现后必须达到）
 
@@ -646,13 +647,23 @@ omega = rollAxis * (rollSpeed / R) +
 - 2026-12-12 归并 ACavendish Codex 版本：
   - `TableConfig::ballMass` 按模式设置 0.170 / 0.142 / 0.210 kg；
   - `rollCurve` 提高到 0.0100–0.0120，斯诺克 `reset()` 覆盖为 0.0128；
-  - 库边改成 3D 库鼻接触（`cushionNoseHeight`），删除 `cushionSpinCoupling/RestLoss/Grip/AngleLoss` 经验项；
+  - 库边改成 3D 库鼻接触（`cushionNoseHeight`），删除 `cushionSpinCoupling/RestLoss/Grip`，保留 `cushionAngleLoss=0.15` 材料项；
   - 删除袋牙漏斗/软接/斜切慢球吸收（`jawFunnel*`、`jawSoftCatch`、`bevelSoftCatch`）；
   - `applyCushionImpulse` 直接更新 `omega`，不再在末尾写回旧标量；
   - 落袋第二判据增加“回弹球不捕获”保护；
   - 清理死字段 `cushionRestitution`，恢复 `PhysicsWorld.cpp/h` BOM；
-- `pool_tests` **88 passed / 0 skipped**；16 球开球约 0.077 ms/步；
-- 仍待试打：慢速斜擦袋牙/中袋薄边、库边角度吸能是否保留、斯诺克 142 g 标称值确认。
+- `pool_tests` **93 passed / 0 skipped**；16 球开球约 0.078 ms/步；
+- 仍待试打：慢速斜擦袋牙/中袋薄边、库边角度吸能斜率、斯诺克 142 g 标称值确认。
+
+**体验/规则收尾（2026-12-12）**：
+
+- 新增 `tests/test_pocket_regression.cpp`：中袋慢速薄边、角袋斜推、撞牙回弹再进、晃袋停牙、开球/翻袋；
+- 恢复 `cushionAngleLoss=0.15`，作为 3D 库边冲量外的材料项；45° 斜碰恢复约 0.6375；
+- 按模式质量测试补齐：中式/九球 0.170、斯诺克 0.142、开仑 0.210 kg；房间/训练/客机共用 `makeTableConfig(mode)` 路径；
+- 球杆严格限位：`App::cueFitsClearance()` 检查近端杆身与母球、库边、袋口、牙口的缝隙，塞不下时隐藏球杆并拒绝出杆；
+- 高帧朝向：`FixedStep::alpha()` + 渲染层朝向外推，减少 144/165Hz 屏幕上的旋转台阶；实测本机约 115 FPS / 9.7–10.2 ms，物理 240Hz，`steps=1/4`；
+- 镜头：滚轮每格 1.12→1.25 倍，瞄准最小距离 1.5→0.75 m；
+- 数字球贴图：白圈按等距圆柱投影做 2:1 纵向预补偿，数字改用 Arial Bold；
 
 ---
 

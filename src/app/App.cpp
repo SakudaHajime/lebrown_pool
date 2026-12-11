@@ -875,6 +875,16 @@ void App::frame() {
         mPhysics.step(mFixed.stepSeconds());
     }
     mPhysicsTicks += steps;
+    if (std::getenv("LOCAL_POOL_DEBUG_FPS") != nullptr && mScreen == ScreenState::Playing) {
+        static double perfLogAccum = 0.0;
+        perfLogAccum += dt;
+        if (perfLogAccum >= 2.0) {
+            perfLogAccum = 0.0;
+            LOGI("性能: FPS=%.1f frame=%.2fms physics=%.0fHz steps=%d alpha=%.2f",
+                 mFpsSmoothed, mFrameMsSmoothed, 1.0 / mFixed.stepSeconds(), steps,
+                 mFixed.alpha());
+        }
+    }
     if (mScreen != ScreenState::Paused) {
         mPocketAnim.advance(static_cast<float>(dt) * mAnimSlowMo);
     }
@@ -944,13 +954,26 @@ void App::frame() {
             mBroadcastElapsed += static_cast<float>(dt);
         }
 
-        // Phase 5：球面朝向直接取物理层的 3D 四元数，不再由 spin/travel 在 App 里累乘。
+        // Phase 5：球面朝向直接取物理层的 3D 四元数。
+        // 高帧渲染：物理是 240Hz 固定步，这里用累加器余量把朝向外推到当前显示时刻，
+        // 避免 144/165Hz 屏幕上球旋转看起来只有 240Hz 的“台阶”。
         const std::vector<BallBody>& physicsBalls = mPhysics.balls();
         if (mBallOrientation.size() != physicsBalls.size()) {
             mBallOrientation.assign(physicsBalls.size(), glm::quat{1.0f, 0.0f, 0.0f, 0.0f});
         }
+        const float extrapolate =
+            (mScreen != ScreenState::Paused)
+                ? static_cast<float>(std::min(1.0, mFixed.alpha()) * mFixed.stepSeconds())
+                : 0.0f;
         for (size_t i = 0; i < physicsBalls.size(); ++i) {
-            mBallOrientation[i] = physicsBalls[i].orientation;
+            const BallBody& ball = physicsBalls[i];
+            glm::quat q = ball.orientation;
+            if (ball.active && extrapolate > 0.0f && glm::length(ball.omega) > 1e-4f) {
+                const glm::quat wq{0.0f, ball.omega.x, ball.omega.y, ball.omega.z};
+                q = q + (0.5f * extrapolate) * (wq * q);
+                q = glm::normalize(q);
+            }
+            mBallOrientation[i] = q;
         }
 
         // 物理世界是唯一真值；渲染列表额外包含"正在落袋动画"的球（带视觉高度）。
@@ -988,8 +1011,9 @@ void App::frame() {
 
         // 相机：瞄准时始终以母球球心为中心；出杆后按设置冻结或跟随；
         // 观战/回放固定台心。球杆与视线共轴（不做横移），便于用杆身对准目标。
-        // 瞄准/击球视角不允许把镜头缩到杆尾里面（滚轮下限 1.5 m）；俯视/回放不受限。
-        mCamera.setMinDistance((mOverview || mReplayPlaying) ? 0.8f : 1.5f);
+        // 瞄准/击球视角不允许把镜头缩到杆尾里面（滚轮下限 0.75 m，聚焦放大倍率加倍）；
+        // 俯视/回放不受限。杆尾过近时仍会缩短杆身。
+        mCamera.setMinDistance((mOverview || mReplayPlaying) ? 0.8f : 0.75f);
         if (mCamHold && mPhysics.allStopped()) {
             mCamHold = false;
         }
@@ -1426,6 +1450,21 @@ bool App::strikeBall(float dirDeg, float speed, const glm::vec2& spin, float til
     const float rad = glm::radians(dirDeg);
     const glm::vec2 dir{std::cos(rad), std::sin(rad)};
 
+    // 严格限位：杆身近端塞不进母球与库边/其它球/袋口的缝隙时直接拒绝出杆。
+    const int cueIndex = mPhysics.cueIndex();
+    if (cueIndex >= 0) {
+        const glm::vec2 pos = mPhysics.balls()[cueIndex].p;
+        if (!cueFitsClearance(pos, dir, spin, mCuePull)) {
+            mCueBlocked = true;
+            mMessage = u8"球杆空间不足：母球后方缝隙太窄，请改变角度/加塞或抬高杆尾";
+            mCharging = false;
+            mPower = 0.0f;
+            mCuePull = 0.0f;
+            return false;
+        }
+    }
+    mCueBlocked = false;
+
     if (!mPhysics.strikeCue(dir, speed, spin, tilt)) {
         return false;
     }
@@ -1811,6 +1850,64 @@ float App::cueClearancePitch(const glm::vec2& pos, const glm::vec2& dir, const g
                       kMaxPitch);
 }
 
+bool App::cueFitsClearance(const glm::vec2& pos, const glm::vec2& dir, const glm::vec2& spin,
+                           float pull) const {
+    const float r = mTableConfig.ballRadius;
+    const glm::vec2 lateral{-dir.y, dir.x};
+    glm::vec2 spinOff = spin * (r * 0.8f);
+    const float spinOffLen = glm::length(spinOff);
+    if (spinOffLen > r * 0.8f && spinOffLen > 1e-6f) {
+        spinOff *= (r * 0.8f) / spinOffLen;
+    }
+    const float depth = std::sqrt(std::max(
+        0.0f, r * r - spinOff.x * spinOff.x - spinOff.y * spinOff.y));
+    const glm::vec2 tip = pos + lateral * spinOff.x - dir * (depth + 0.02f + pull);
+    const glm::vec2 axis = -dir;
+    constexpr float kNearLen = 0.34f;       // 只检查靠球的一段；杆尾可以抬过库边
+    constexpr float kShaftRadius = 0.0065f; // 13 mm 杆头/前节
+    constexpr float kGap = 0.0015f;
+
+    const float hx = mTableConfig.playLength * 0.5f;
+    const float hz = mTableConfig.playWidth * 0.5f;
+    if (std::fabs(tip.x) > hx + 1e-4f || std::fabs(tip.y) > hz + 1e-4f) {
+        return false;
+    }
+
+    const std::vector<BallBody>& balls = mPhysics.balls();
+    const int cue = mPhysics.cueIndex();
+    for (int i = 0; i < static_cast<int>(balls.size()); ++i) {
+        if (i == cue || !balls[i].active) {
+            continue;
+        }
+        const glm::vec2 rel = balls[i].p - tip;
+        const float s = std::clamp(glm::dot(rel, axis), 0.0f, kNearLen);
+        if (glm::length(rel - axis * s) < r + kShaftRadius + kGap) {
+            return false;
+        }
+    }
+
+    // 近端杆身沿库边/袋口/袋牙逐点检查；只要会插进库鼻、袋喉或牙口就拒绝。
+    constexpr int kSamples = 24;
+    for (int i = 0; i <= kSamples; ++i) {
+        const float s = kNearLen * static_cast<float>(i) / static_cast<float>(kSamples);
+        const glm::vec2 p = tip + axis * s;
+        if (std::fabs(p.x) > hx - kShaftRadius || std::fabs(p.y) > hz - kShaftRadius) {
+            return false;
+        }
+        for (const PhysicsWorld::Pocket& pocket : mPhysics.pockets()) {
+            if (glm::length(p - pocket.center) < pocket.radius + kShaftRadius + kGap) {
+                return false;
+            }
+        }
+        for (const PhysicsWorld::Jaw& jaw : mPhysics.jaws()) {
+            if (glm::length(p - jaw.center) < jaw.radius + kShaftRadius + kGap) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void App::updateCuePose(float dt) {
     if (!mSceneReady) {
         return;
@@ -1845,6 +1942,11 @@ void App::updateCuePose(float dt) {
         const glm::vec2 spinSmooth{mRemoteCueSmooth.spinX, mRemoteCueSmooth.spinY};
         // 观战杆与本地杆一样做库边/球避让，否则对手的杆会穿库边、穿球。
         const float clearance = cueClearancePitch(pos, dir, spinSmooth, mRemoteCueSmooth.pull);
+        mCueBlocked = !cueFitsClearance(pos, dir, spinSmooth, mRemoteCueSmooth.pull);
+        if (mCueBlocked) {
+            mScene.setCueVisible(false);
+            return;
+        }
         const float pitch = std::max(clearance, mRemoteCueSmooth.tilt);
         // 杆尾贴近本机镜头时同样缩短，避免戳进视锥。
         float cueLengthScale = 1.0f;
@@ -1863,12 +1965,19 @@ void App::updateCuePose(float dt) {
 
     if (!mPhysics.allStopped() || cue < 0 || mGameOver || mBallInHand || mMatch.locked) {
         mScene.setCueVisible(false);
+        mCueBlocked = false;
         return;
     }
-    mScene.setCueVisible(true);
     const glm::vec2 pos = mPhysics.balls()[cue].p;
     const float rad = glm::radians(mShotDirDeg);
     const glm::vec2 dir{std::cos(rad), std::sin(rad)};
+    mCueBlocked = !cueFitsClearance(pos, dir, mSpin, mCuePull);
+    if (mCueBlocked) {
+        // 缝隙不足时不允许杆身插进去；等玩家换角度/加塞/抬杆再显示。
+        mScene.setCueVisible(false);
+        return;
+    }
+    mScene.setCueVisible(true);
 
     // 杆尾贴近镜头时只缩短杆身（球杆本体始终可见）：让杆尾与眼睛保持约 0.6 m。
     float cueLengthScale = 1.0f;
@@ -2143,6 +2252,10 @@ void App::drawScenePanel() {
                        (mCharging ? u8"出杆中" : u8"待机"));
 
     ImGui::Text(u8"后拉 %.0f mm   加塞 x=%.2f y=%.2f", mCuePull * 1000.0f, mSpin.x, mSpin.y);
+    if (mCueBlocked) {
+        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f),
+                           u8"球杆空间不足：母球后方缝隙太窄，不能插入");
+    }
     ImGui::Text(u8"瞄准 %.0f°   辅助线 %s（房间 %s，H 临时反转）", mShotDirDeg,
                 (mAimAssistEnabled ^ mAimAssistOverride) ? u8"开" : u8"关",
                 mAimAssistEnabled ? u8"开" : u8"关");

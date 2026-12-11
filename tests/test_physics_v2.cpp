@@ -292,6 +292,9 @@ TEST_CASE("物理: 模式预设球重参与实际动量计算") {
     const float masses[] = {0.170f, 0.170f, 0.142f, 0.210f, 0.210f};
     for (int i = 0; i < 5; ++i) {
         const TableConfig config = makeTableConfig(modes[i], PocketTolerance::Standard);
+        CHECK(config.ballMass == doctest::Approx(masses[i]));
+        CHECK(config.cushionNoseHeight > 0.0f);
+        CHECK(config.ballRadius > 0.0f);
         PhysicsWorld world;
         world.reset(config, {BallSpec{}});
         REQUIRE(world.strikeCue({1.0f, 0.0f}, 2.0f));

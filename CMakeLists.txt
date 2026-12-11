@@ -90,6 +90,7 @@ add_executable(pool_tests
     tests/test_physics_cushion_spin.cpp
     tests/test_physics_transfer.cpp
     tests/test_pocket_specs.cpp
+    tests/test_pocket_regression.cpp
     src/game/rules/ModeRules.cpp
     src/game/TableConfig.cpp
     src/game/PocketAnimator.cpp
