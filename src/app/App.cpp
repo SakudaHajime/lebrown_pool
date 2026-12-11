@@ -2192,7 +2192,7 @@ void App::drawScenePanel() {
         if (ImGui::SliderFloat(u8"球-球恢复", &params.ballRestitution, 0.80f, 1.00f, "%.3f")) {
             mPhysics.setBallSet(BallSetSpec{params.ballRestitution, 1.0f});
         }
-        ImGui::SliderFloat(u8"球-库恢复", &params.cushionRestitution, 0.40f, 1.00f, "%.3f");
+        ImGui::SliderFloat(u8"库边摩擦", &params.cushionFriction, 0.0f, 0.6f, "%.3f");
         ImGui::SliderFloat(u8"停止阈值", &params.stopSpeed, 0.001f, 0.020f, "%.4f");
         ImGui::TextDisabled(u8"来源: Simonis 860.cltx / Aramith PRO-CUP.bstx");
     }

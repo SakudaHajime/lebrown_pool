@@ -38,9 +38,9 @@
 | 3 球-球/库边 | 完成 | 3D 冲量、库边耦合、事件法线 |
 | 4 3D 击球 | 完成 | squirt + 3D omega |
 | 5 表现/联机 | 完成 | 袋口规范、台布解耦、UI、协议 v12 |
-| 6 清理/调参 | 清理完成 | `omega` 权威；`rollCurve` 等调参待试打 |
+| 6 清理/调参 | 完成（Codex 归并） | `omega` 权威；3D 库鼻、按模式球重、rollCurve 已归并；袋口容错待试打 |
 
-> 当前在 `feature/physics-3d` 分支，`main` 尚未合并。
+> 已合并到 `main`；2026-12-12 又归并了 ACavendish Codex 的物理层修正（见 Phase 6 记录）。
 
 ---
 
@@ -111,17 +111,16 @@ bool active;
 | `rollCurve` | 0.010 / 0.0105 / 0.0108 / 0.012 | 0/0.09/0.1/1 m/s |
 | `ballThrowScale` | 0.65 | 原 1.0 |
 | `contactVerticalSlipScale` | 0.02 | 注释里的 0.35 是旧值，以 0.02 为准 |
-| `cueBallMass / cueEndMass` | 170 g / 180 g | squirt 端质量模型 |
+| `cueEndMass` | 180 g | squirt 端质量模型；球质量改用 `TableConfig::ballMass` |
 | `cueSquirtGain` | 0.093 | english=1 约 2.5°（击球限幅 0.8 → ~2.0°） |
-| `cushionSpinCoupling` | 0.12 | 高杆出库更快、低杆更闷 |
-| `cushionSpinRestLoss` | 0.08 | 上旋撞库恢复衰减上限 |
-| `cushionSpinGrip` | 0.10 | 上旋撞库切向抓力 |
-| `cushionAngleLoss` | 0.15 | 斜碰吸能 |
+| `cushionSpin* / AngleLoss` | 已删除 | 由 3D 库鼻接触冲量替代（2026-12-12） |
 | `rollingAccuracy` | 1.0 | 默认不漂移；预留 ShootersPool 风格属性 |
 | `tableHardness` | **0.55（本计划新增）** | 0 软 / 1 硬；0.55 = 当前基准 |
 | 中式八球袋口 | 85 / 88 mm（休闲 105 / 98） | 中袋原 100/120 |
 | 九球袋口 | 115 / 128 mm（休闲 125 / 138） | WPA 区间取中值 |
 | 角袋斜切 | run 0.048 / depth 0.038 | 内角 ≈141.63° |
+
+> 2026-12-12 归并后：`cueBallMass` 删除，改用按模式的 `TableConfig::ballMass`；`cushionSpinCoupling/RestLoss/Grip/AngleLoss` 删除，库边改由 `cushionNoseHeight` 的 3D 接触冲量产生；袋牙漏斗/软接/斜切慢球吸收也已删除。
 
 ### 1.5.3 验收基准（3D 实现后必须达到）
 
@@ -640,14 +639,20 @@ omega = rollAxis * (rollSpeed / R) +
 - 试打调参：库边 e、squirt gain、rolling resistance、摩擦曲线；
 - 文档更新（本计划 + PHYSICS_ACAVENDISH_CHANGES.md 的 3D 部分）。
 
-**Phase 6 实施记录（2026-12-09）**：
+**Phase 6 实施记录（2026-12-09，2026-12-12 更新）**：
 
 - `omega` 变为权威：`solveTableContact` / `applyBallBallContact` 直接读写 `ball.omega`，`sync3DState` 只积分朝向；
 - `travel/spin/rollSpeed/english.x` 降级为派生缓存，由 `syncLegacyFromOmega()` 或标量输入桥接维护；
-- 库边仍保留标量桥接（`applyCushionImpulse` 末尾写回 `omega`）；完整库边 3D 冲量留后续；
-- `rollCurve` 仍为旧 0.0085–0.0099；ACavendish 0.010–0.012 需要试打后再调，避免同时改变台面+库边无法定位；
-- `pool_tests` 85 passed / 0 skipped；16 球开球约 0.086 ms/步；
-- 分支 `feature/physics-3d` 已具备合并条件；合并前建议实机试打一轮，确认软硬度/库边/侧旋手感。
+- 2026-12-12 归并 ACavendish Codex 版本：
+  - `TableConfig::ballMass` 按模式设置 0.170 / 0.142 / 0.210 kg；
+  - `rollCurve` 提高到 0.0100–0.0120，斯诺克 `reset()` 覆盖为 0.0128；
+  - 库边改成 3D 库鼻接触（`cushionNoseHeight`），删除 `cushionSpinCoupling/RestLoss/Grip/AngleLoss` 经验项；
+  - 删除袋牙漏斗/软接/斜切慢球吸收（`jawFunnel*`、`jawSoftCatch`、`bevelSoftCatch`）；
+  - `applyCushionImpulse` 直接更新 `omega`，不再在末尾写回旧标量；
+  - 落袋第二判据增加“回弹球不捕获”保护；
+  - 清理死字段 `cushionRestitution`，恢复 `PhysicsWorld.cpp/h` BOM；
+- `pool_tests` **88 passed / 0 skipped**；16 球开球约 0.077 ms/步；
+- 仍待试打：慢速斜擦袋牙/中袋薄边、库边角度吸能是否保留、斯诺克 142 g 标称值确认。
 
 ---
 

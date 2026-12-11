@@ -229,6 +229,8 @@ TableConfig makeTableConfig(GameMode mode, PocketTolerance tolerance) {
             config.playLength = 3.569f;
             config.playWidth = 1.778f;
             config.ballRadius = 0.0525f * 0.5f;
+            config.ballMass = 0.142f;  // 预设值，WPBSA 只规定组内重量公差
+            config.cushionNoseHeight = 0.036f;
             config.hasPockets = true;
             break;
         case GameMode::FourBallCarom:
@@ -237,6 +239,8 @@ TableConfig makeTableConfig(GameMode mode, PocketTolerance tolerance) {
             config.playLength = 2.84f;
             config.playWidth = 1.42f;
             config.ballRadius = 0.0615f * 0.5f;
+            config.ballMass = 0.210f;
+            config.cushionNoseHeight = 0.037f;
             config.hasPockets = false;
             break;
     }

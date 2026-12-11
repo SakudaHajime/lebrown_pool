@@ -7,12 +7,11 @@
 
 #include "game/TableConfig.h"
 
-// 物理核心（平面约束 3D 刚体，Phase 1 桥接）：
+// 物理核心（平面约束 3D 刚体）：
 // - 平动仍严格在 XZ 平面内：球心高度恒为球半径，无跳球、无出台。
-// - 转动开始升级为完整 3D：BallBody 增加 omega/orientation；
-//   Phase 1 中 omega 仍由旧 rollSpeed/english 镜像，不参与解算。
-// - 球-球：每个子步做圆形重叠检测 + 法向冲量。
-// - 球-库：圆-线段最近点检测，法向反弹；袋口处库边线段留缺口。
+// - 转动状态由 3D 角速度 omega 表示，rollSpeed/english.x 是派生量。
+// - 球-球：每个子步预测圆形接触，计算法向和切向冲量。
+// - 球-库：用俯视线段检测接触，结合库鼻高度计算三维冲量。
 // - 落袋：袋口捕获圆 + 越过库线判定；越过库线只可能发生在缺口处。
 // - 摩擦（对齐外部参考台布参数）：接触点滑移速度 slip = v - ωR，
 //   slip != 0 时按 μs 减速平动并加速自转，slip 归零后转入纯滚动按 μr 减速；
@@ -58,7 +57,7 @@ struct OutcomeEvent {
     float tangent = 0.0f;    // 切向相对速度 (m/s)
     float jn = 0.0f;         // 法向冲量（单位质量，m/s）
     float jt = 0.0f;         // 切向冲量（单位质量，m/s）
-    float energyIn = 0.0f;   // 碰撞前相对动能（J，按默认球质量估算）
+    float energyIn = 0.0f;   // 碰撞前法向相对动能（J）
     unsigned int flags = 0;  // 位标记：预留（库/牙类型、甩球标记等）
 };
 
@@ -78,11 +77,11 @@ struct BallSetSpec {
 };
 
 struct PhysicsParams {
-    // 默认值取自外部参考台布参数（860 规格，slide.dynamic / roll.dynamic）。
+    // 台呢初始标定值，可用实台滑移、滚动数据调整。
     FrictionCurve slideCurve{{glm::vec2{0.0f, 0.160f}, glm::vec2{0.1f, 0.205f},
                               glm::vec2{1.0f, 0.230f}}};
-    FrictionCurve rollCurve{{glm::vec2{0.0f, 0.0085f}, glm::vec2{0.09f, 0.008775f},
-                             glm::vec2{0.1f, 0.0088f}, glm::vec2{1.0f, 0.0099f}}};
+    FrictionCurve rollCurve{{glm::vec2{0.0f, 0.0100f}, glm::vec2{0.09f, 0.0105f},
+                             glm::vec2{0.1f, 0.0108f}, glm::vec2{1.0f, 0.0120f}}};
     // 库边不是完全刚体：恢复系数随入射速度下降（高速压缩吸能更多，低速更“弹”）。
     // Phase 3：采用 ACavendish 的 0.80→0.60（Han 2005 / Mathavan 2009）。
     FrictionCurve cushionRestCurve{{glm::vec2{0.0f, 0.80f}, glm::vec2{0.5f, 0.74f},
@@ -92,16 +91,10 @@ struct PhysicsParams {
                                 glm::vec2{2.5f, 0.42f}}};
     float slideScale = 1.0f;           // 滑动摩擦整体倍率（手感微调）
     float rollScale = 1.0f;            // 滚动阻力整体倍率
-    float cushionMultiplier = 1.0f;    // .cltx cushionMultiplier（斯诺克 1.2）
+    float cushionMultiplier = 1.0f;    // 库边吸能倍率，作为恢复曲线的除数
     float cushionFriction = 0.20f;     // 库边摩擦系数（Phase 3：ACavendish μ≈0.2）
     float jawFriction = 0.30f;         // 牙口切向抓力（大于库边，球“闷”在牙上）
     float jawRadiusScale = 0.14f;      // 牙口圆弧半径 = 0.14R（袋角圆润度，别太大否则袋口变窄）
-    float jawFunnelAccel = 1.2f;       // 袋喉指向袋心的漏斗加速度 (m/s²)
-    float jawFunnelCreep = 0.06f;      // 袋喉内慢球的最低内滑速度 (m/s)
-    float jawSoftCatch = 0.30f;        // 慢球撞牙阈值：低于此速度改为沿牙面切向滑入袋 (m/s)
-    // 袋口斜切段（库鼻→袋喉唇）低速阈值：低于此速度不再向台面硬弹，
-    // 而是贴着斜切面（标准平行牙帮）滑向袋喉唇端进袋；高于此速度才软弹形成晃袋。
-    float bevelSoftCatch = 0.90f;
     // 落袋判据：球心越过台面边界（离开台面平面）才算落袋；球心仍在台面内时
     // 即使压在袋口悬空区也有台呢支撑，不会掉袋（与主流台球物理做法一致）。
     // 第二判据（交叉校验兜底）：球已越过袋口支撑线（袋喉内）且进入"袋心 + 半径"圆时，
@@ -118,16 +111,9 @@ struct PhysicsParams {
     // 台面约束下竖直滑移转成摩擦冲量的比例（Phase 3）。
     float contactVerticalSlipScale = 0.02f;
     // squirt 端质量模型（Phase 4）。
-    float cueBallMass = 170.0f;   // g
     float cueEndMass = 180.0f;    // g
     float cueSquirtGain = 0.093f; // english=1.0 时约 2.5°
-    // 库边-滚动自转耦合（Phase 3）。
-    float cushionSpinCoupling = 0.12f;
-    float cushionSpinRestLoss = 0.08f;
-    float cushionSpinGrip = 0.10f;
-    float cushionAngleLoss = 0.15f;
     float englishSpinSpeed = 2.0f;     // english.x = 1 时接触点侧旋表面速度 (m/s)
-    float cushionRestitution = 0.75f;  // 球-库恢复系数（兜底，实际用 cushionRestCurve）
     float stopSpeed = 0.010f;          // 停止速度阈值 (m/s)
     float tableHardness = 0.55f;       // 台面硬度 0..1（0=软，1=硬；0.55=基准）
     float gravity = 9.81f;
@@ -239,7 +225,7 @@ public:
     const BallSetSpec& ballSet() const { return mBallSet; }
     // TP A-14 的碰撞致偏（throw）解析角，仅测试/标定用，不参与解算。
     float throwAngleForTest(float v, float omegaX, float phi) const;
-    // 只读：机械能（平动 + 滚动自转）与线动量，供守恒测试使用。
+    // 只读：平动与三轴旋转动能、线动量，供守恒测试使用。
     double mechanicalEnergyForTest() const;
     glm::vec2 linearMomentumForTest() const;
 
@@ -260,12 +246,11 @@ private:
     bool resolveBallBallPredictive(float h);
     // predictH > 0 时进入"预测模式"：用预测位置做检测/法向，不写回位置（不推挤）。
     void resolveCushions(float predictH = 0.0f);
-    void resolveJaws(float dt, float predictH = 0.0f);
+    void resolveJaws(float predictH = 0.0f);
     // 球-球冲量（法向 + 切向甩球/传旋 + 角冲量 + 事件 + 首碰记录）；两条路径共用。
     void applyBallBallContact(int i, int j, const glm::vec2& n, float vn);
     bool capturePockets();
-    // 球-库/球-牙共用的冲量求解：法向用恢复折线，切向含侧塞与摩擦钳制。
-    // jaw=true 时使用牙口参数（更软、更抓球），且额外吃掉切向速度形成“闷”感。
+    // 球-库/球-牙共用的冲量求解：法向恢复与接触点切向摩擦，直接更新世界坐标角速度。
     // 返回法向冲量（单位质量，m/s）；outJt 输出切向冲量（单位质量，m/s）。
     float applyCushionImpulse(BallBody& ball, const glm::vec2& n, bool jaw, float* outJt = nullptr);
     // 球心是否已越过某袋口的袋口线（进入袋喉）。

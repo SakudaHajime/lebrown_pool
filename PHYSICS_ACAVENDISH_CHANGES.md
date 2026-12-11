@@ -4,8 +4,9 @@
 > 对照基线：当前 `HEAD` 的 `src/physics/PhysicsWorld.*`、`src/game/TableConfig.*`、`src/app/App.cpp`。
 > 原则：**不要整文件覆盖**。当前分支已经包含落袋动画 v2、ImGui `AddRect` 修复、调试探针等独立改动；本文只列物理层需要搬运的内容。
 > 原 `other_version/docs/PHYSICS-文献对照与3D角速度设计.md` 的有效内容已经并入本文；参考副本删除后以本文为准。
-> **2026-12-09 更新**：3D 化已在 `feature/physics-3d` 按 [PLAN_PHYSICS_3D.md](PLAN_PHYSICS_3D.md) 分阶段落地；
-> 当前 `omega` 权威、库边仍标量桥接，`rollCurve` 等调参待试打。
+> **2026-12-09 更新**：3D 化已在 `feature/physics-3d` 按 [PLAN_PHYSICS_3D.md](PLAN_PHYSICS_3D.md) 分阶段落地。
+> **2026-12-12 更新**：已归并 ACavendish Codex 版本——按模式球质量、3D 库鼻接触、rollCurve 0.010–0.012；
+> 删除袋牙漏斗/软接/斜切慢球吸收与库边自转耦合/角度吸能经验项；详见 [PHYSICS_MANUFACTURER_PARAMETERS.md](PHYSICS_MANUFACTURER_PARAMETERS.md) 与 `PLAN_PHYSICS_3D.md` Phase 6 记录。
 
 ---
 

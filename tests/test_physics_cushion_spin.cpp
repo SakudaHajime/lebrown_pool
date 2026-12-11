@@ -22,6 +22,8 @@ struct CushionResult {
     float vt = 0.0f;         // 出射切向速度
     float angleDeg = 0.0f;   // 相对库法向的出射角
     glm::vec2 v{0.0f};
+    float jn = 0.0f;
+    float jt = 0.0f;
 };
 
 // 母球从 (-0.9, 0) 以 30° 入射左库；englishY 为高低塞，englishX 为左右塞。
@@ -51,6 +53,8 @@ CushionResult hitLeftCushion(float englishY, float englishX) {
                 out.vt = glm::length(vtVec);
                 out.angleDeg = std::atan2(out.vt, std::max(vn, 1e-6f)) * 57.29578f;
                 out.v = v;
+                out.jn = ev.jn;
+                out.jt = ev.jt;
                 return out;
             }
         }
@@ -117,11 +121,44 @@ TEST_CASE("物理-库边: 上旋使母球出库更快、回弹角更小") {
 
 TEST_CASE("物理-库边: 左右塞改变反弹切向速度") {
     const CushionResult right = hitLeftCushion(0.0f, 0.5f);
+    const CushionResult center = hitLeftCushion(0.0f, 0.0f);
     const CushionResult left = hitLeftCushion(0.0f, -0.5f);
 
     MESSAGE("右塞 vz=" << right.v.y << "，左塞 vz=" << left.v.y);
-    CHECK(right.v.y < left.v.y);                       // 右塞把球压向一侧
-    CHECK(std::fabs(right.v.y - left.v.y) > 0.5f);     // 差异必须可感知
+    CHECK(right.v.y < center.v.y);
+    CHECK(center.v.y < left.v.y);
+    for (const CushionResult& hit : {right, center, left}) {
+        CHECK(hit.jt > 0.0f);
+        CHECK(hit.jt <= 0.20f * hit.jn + 1e-6f);
+    }
+}
+
+TEST_CASE("物理-库边: 无摩擦正碰掉头时，世界坐标自转轴不反向") {
+    const TableConfig config = makeTableConfig(GameMode::ChineseEightBall, PocketTolerance::Standard);
+    BallSpec cue;
+    cue.position = {-1.0f, 0.0f};
+    PhysicsWorld world;
+    world.reset(config, {cue});
+    world.params().cushionFriction = 0.0f;
+    world.params().slideScale = 0.0f;
+    world.params().rollScale = 0.0f;
+    REQUIRE(world.strikeCue({-1.0f, 0.0f}, 2.0f, {0.0f, 0.4f}));
+    const glm::vec3 spin = world.balls().front().omega;
+    REQUIRE(glm::length(spin) > 1.0f);
+    for (int i = 0; i < 100; ++i) {
+        world.step(kDt);
+        for (const auto& event : world.events()) {
+            if (event.type == OutcomeEvent::Type::Cushion) {
+                const BallBody& ball = world.balls().front();
+                CHECK(ball.v.x > 0.0f);
+                CHECK(glm::length(ball.omega - spin) < 1e-3f);
+                CHECK(event.jt == 0.0f);
+                return;
+            }
+        }
+        world.clearEvents();
+    }
+    FAIL("母球没有撞到短库");
 }
 
 TEST_CASE("物理-传旋: ballThrowScale 线性缩放对方的旋转") {

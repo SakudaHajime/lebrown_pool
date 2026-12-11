@@ -51,11 +51,11 @@ StraightResult runStraight(float hardness, float speed, float startX = -0.8f) {
 }  // namespace
 
 TEST_CASE("台面硬度: 0.55 基准短杆距离稳定") {
-    // Phase 2 基线（无库边碰撞，0.6 m/s、起点 -1.0）：排除 Phase 3 库边参数变化的影响。
+    // 0.6 m/s 的中心击球，滑转滚后按 0.010–0.012 曲线减速，无碰库。
     const StraightResult r = runStraight(0.55f, 0.6f, -1.0f);
     MESSAGE("0.55 基准：dist=" << r.distance << "，t=" << r.time);
-    CHECK(std::fabs(r.distance - 1.07908f) < 0.03f);
-    CHECK(std::fabs(r.time - 4.863f) < 0.15f);
+    CHECK(std::fabs(r.distance - 0.891f) < 0.03f);
+    CHECK(std::fabs(r.time - 4.01f) < 0.15f);
 }
 
 TEST_CASE("台面硬度: 软台比硬台同杆停得更近") {

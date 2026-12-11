@@ -273,4 +273,44 @@ TEST_CASE("物理V2: 袋口第二判据（袋心+半径交叉校验）") {
         }
     }
     CHECK_FALSE(pottedInsideRect3);
+
+    // 场景 D：同一位置朝台面滚回，袋心圆不能捕获离袋球，也不应给它补速度。
+    PhysicsWorld retreating;
+    retreating.reset(config, makeSimpleRack(glm::vec2{0.0f, 0.0f}, glm::vec2{1.0f, 0.0f}));
+    const int retreatCue = retreating.cueIndex();
+    REQUIRE(retreatCue >= 0);
+    retreating.applyBallState(retreatCue, {hx - 0.001f, hz - 0.001f}, true);
+    REQUIRE(retreating.strikeCue({-0.70710678f, -0.70710678f}, 0.15f, {0.0f, 0.4f}));
+    retreating.step(1.0f / 240.0f);
+    CHECK(retreating.balls()[retreatCue].active);
+    CHECK(glm::length(retreating.balls()[retreatCue].v) < 0.15f);
+}
+
+TEST_CASE("物理: 模式预设球重参与实际动量计算") {
+    const GameMode modes[] = {GameMode::ChineseEightBall, GameMode::NineBall, GameMode::Snooker,
+                              GameMode::FourBallCarom, GameMode::ThreeCushion};
+    const float masses[] = {0.170f, 0.170f, 0.142f, 0.210f, 0.210f};
+    for (int i = 0; i < 5; ++i) {
+        const TableConfig config = makeTableConfig(modes[i], PocketTolerance::Standard);
+        PhysicsWorld world;
+        world.reset(config, {BallSpec{}});
+        REQUIRE(world.strikeCue({1.0f, 0.0f}, 2.0f));
+        CHECK(world.linearMomentumForTest().x == doctest::Approx(2.0f * masses[i]));
+        CHECK(world.mechanicalEnergyForTest() == doctest::Approx(2.0f * masses[i]));
+    }
+}
+
+TEST_CASE("物理: 无导入加速时慢速直球仍能进入角袋和中袋") {
+    const TableConfig config = poolTableV2();
+    for (const int index : {3, 5}) {
+        PhysicsWorld world;
+        world.reset(config, {BallSpec{}});
+        const auto& pocket = world.pockets()[index];
+        const glm::vec2 direction = pocket.mouthNormal;
+        REQUIRE(world.placeCueBall(pocket.mouthMid - 0.16f * direction));
+        REQUIRE(world.strikeCue(direction, 0.30f, {0.0f, 0.4f}));
+        stepFor(world, 2.0f);
+        REQUIRE(world.shotLog().pottedPockets.size() == 1);
+        CHECK(world.shotLog().pottedPockets.front() == index);
+    }
 }

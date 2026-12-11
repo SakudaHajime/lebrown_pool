@@ -41,16 +41,18 @@ struct PocketSpec {
     float sideCaptureRadius;   // 中袋捕获半径（米）
 };
 
-// 台面与器材配置，全部采用米为单位。
+// 台面与器材配置（长度用米，质量用千克）。
 struct TableConfig {
     GameMode mode = GameMode::ChineseEightBall;
     TableKind kind = TableKind::Pool;
     float playLength = 2.54f;  // 长轴（X）
     float playWidth = 1.27f;   // 短轴（Z）
     float ballRadius = 0.028575f;
+    float ballMass = 0.170f;
     bool hasPockets = true;
     PocketSpec pockets{};
     float cushionHeight = 0.044f;   // 库边高度（对齐 9ft 模型）
+    float cushionNoseHeight = 0.03629f;  // 物理接触点距台面高度（约为美式球球径的 63.5%）
     // 木框宽度：库鼻到木框外沿。9ft 模型俯视实测 X 向（短库端）0.116、Z 向（长库侧）0.135。
     float railWidthX = 0.116f;
     float railWidthZ = 0.135f;

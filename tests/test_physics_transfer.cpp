@@ -1,5 +1,5 @@
 ﻿// 作用量结构基准（Phase 1.5 移植，Phase 3/4 转正）：
-// 前后旋传递、squirt、库边入射角依赖。
+// 前后旋传递、squirt、库边法向与切向的分离。
 #include <doctest.h>
 
 #include <cmath>
@@ -18,6 +18,8 @@ constexpr float kDt = 1.0f / 240.0f;
 struct CushionHit {
     float vnIn = 0.0f;
     float vnOut = 0.0f;
+    float vtIn = 0.0f;
+    float vtOut = 0.0f;
 };
 
 CushionHit hitLeftCushion(const glm::vec2& dir, float speed) {
@@ -26,8 +28,9 @@ CushionHit hitLeftCushion(const glm::vec2& dir, float speed) {
 
     PhysicsWorld world;
     world.reset(config, rack);
-    // 只测几何角度效应：关掉自转耦合，避免高低塞干扰。
-    world.params().cushionSpinCoupling = 0.0f;
+    world.params().cushionFriction = 0.0f;
+    world.params().cushionRestCurve.points = {{0.0f, 0.75f}};
+    world.params().slideScale = 0.0f;
     REQUIRE(world.placeCueBall(glm::vec2{-1.0f, 0.0f}));
     const int cue = world.cueIndex();
     REQUIRE(cue >= 0);
@@ -41,7 +44,11 @@ CushionHit hitLeftCushion(const glm::vec2& dir, float speed) {
             if (ev.type == OutcomeEvent::Type::Cushion && ev.a == cue) {
                 CushionHit hit;
                 hit.vnIn = -glm::dot(vPrev, ev.normal);
-                hit.vnOut = glm::dot(world.balls()[cue].v, ev.normal);
+                const glm::vec2 vOut = world.balls()[cue].v;
+                hit.vnOut = glm::dot(vOut, ev.normal);
+                const glm::vec2 tangent{-ev.normal.y, ev.normal.x};
+                hit.vtIn = glm::dot(vPrev, tangent);
+                hit.vtOut = glm::dot(vOut, tangent);
                 return hit;
             }
         }
@@ -166,18 +173,13 @@ TEST_CASE("物理-球组: 恢复系数降低使目标球出射更慢") {
     CHECK(damped / full < 0.85f);
 }
 
-TEST_CASE("物理-库边: 斜碰比正碰更吸能") {
+TEST_CASE("物理-库边: 无摩擦时斜碰只按恢复系数改变法向速度") {
     const CushionHit head = hitLeftCushion(glm::vec2{-1.0f, 0.0f}, 3.0f);
     const CushionHit oblique = hitLeftCushion(glm::vec2{-1.0f, -1.0f}, 3.0f);
 
     REQUIRE(head.vnIn > 0.0f);
     REQUIRE(oblique.vnIn > 0.0f);
-    const float restHead = head.vnOut / head.vnIn;
-    const float restOblique = oblique.vnOut / oblique.vnIn;
-    MESSAGE("正碰恢复=" << restHead << "，45°斜碰恢复=" << restOblique);
-
-    const float ratio = restOblique / restHead;
-    MESSAGE("斜碰/正碰=" << ratio);
-    CHECK(ratio > 0.85f);
-    CHECK(ratio < 0.95f);
+    CHECK(head.vnOut / head.vnIn == doctest::Approx(0.75f));
+    CHECK(oblique.vnOut / oblique.vnIn == doctest::Approx(0.75f));
+    CHECK(oblique.vtOut == doctest::Approx(oblique.vtIn));
 }

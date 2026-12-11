@@ -35,8 +35,8 @@ CushionHit hitLeftCushionHeadOn(float speed) {
     const auto rack = rackBalls(config, 15, 0);
     PhysicsWorld world;
     world.reset(config, rack);
-    // 只测法向恢复：关掉自转耦合。
-    world.params().cushionSpinCoupling = 0.0f;
+    // 隔离恢复曲线，关掉碰库的切向冲量。
+    world.params().cushionFriction = 0.0f;
     REQUIRE(world.placeCueBall(glm::vec2{-1.0f, 0.0f}));
     const int cue = world.cueIndex();
     REQUIRE(cue >= 0);
@@ -61,7 +61,7 @@ CushionHit hitLeftCushionHeadOn(float speed) {
     return {};
 }
 
-// 45° 斜碰左库，返回碰前/碰后 rollSpeed。
+// 45° 斜碰左库，比较碰前和碰后的竖轴角速度。
 struct SpinHit {
     float before = 0.0f;
     float after = 0.0f;
@@ -72,22 +72,21 @@ SpinHit hitLeftCushionOblique(float englishX) {
     const auto rack = rackBalls(config, 15, 0);
     PhysicsWorld world;
     world.reset(config, rack);
-    world.params().cushionSpinCoupling = 0.0f;  // 隔离侧塞冲量，单测“碰库生旋”
     REQUIRE(world.placeCueBall(glm::vec2{-1.0f, 0.0f}));
     const int cue = world.cueIndex();
     REQUIRE(cue >= 0);
     const glm::vec2 dir = glm::normalize(glm::vec2{-1.0f, -1.0f});
     REQUIRE(world.strikeCue(dir, 3.0f, glm::vec2{englishX, 0.0f}));
 
-    float rollBefore = 0.0f;
+    float spinBefore = 0.0f;
     for (int step = 0; step < 600; ++step) {
-        rollBefore = world.balls()[cue].rollSpeed;
+        spinBefore = world.balls()[cue].omega.y;
         world.step(kDt);
         for (const OutcomeEvent& ev : world.events()) {
             if (ev.type == OutcomeEvent::Type::Cushion && ev.a == cue) {
                 SpinHit hit;
-                hit.before = rollBefore;
-                hit.after = world.balls()[cue].rollSpeed;
+                hit.before = spinBefore;
+                hit.after = world.balls()[cue].omega.y;
                 return hit;
             }
         }
@@ -176,11 +175,10 @@ TEST_CASE("文献: 库边恢复系数随入射速度单调下降") {
     CHECK(fast.rest < 0.65f);
 }
 
-TEST_CASE("文献: 侧塞碰库后产生旋转变化（碰库生旋）") {
-    const SpinHit hit = hitLeftCushionOblique(0.6f);
-    const float delta = hit.after - hit.before;
-    MESSAGE("碰前 rollSpeed=" << hit.before << "，碰后=" << hit.after << "，Δ=" << delta);
-    CHECK(std::fabs(delta) > 0.2f);
+TEST_CASE("库边: 斜碰时沿库的切向滑移给无塞球产生侧旋") {
+    const SpinHit hit = hitLeftCushionOblique(0.0f);
+    CHECK(hit.before == 0.0f);
+    CHECK(std::fabs(hit.after) > 0.2f);
 }
 
 TEST_CASE("文献: squirt 端质量模型（线性且量级 2–4°）") {
