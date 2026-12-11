@@ -158,7 +158,11 @@ private:
                             float pull) const;
     // 严格限位：杆身近端是否真的能从母球后方塞进现有缝隙（球-库、球-球、袋口）。
     bool cueFitsClearance(const glm::vec2& pos, const glm::vec2& dir, const glm::vec2& spin,
-                          float pull) const;
+                          float pull, float pitch) const;
+    // 自动避让：优先保持用户击点/塞，必要时抬杆并上移击点，返回实际杆面角。
+    glm::vec2 solveCuePlacement(const glm::vec2& pos, const glm::vec2& dir,
+                                const glm::vec2& desiredSpin, float pull, float baseTilt,
+                                float& outPitch, bool& outFit) const;
     void updateSfx();
     void evaluateShot();
     bool cursorOnTable(glm::vec2& out) const;

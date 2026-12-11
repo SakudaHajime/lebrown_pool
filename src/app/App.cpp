@@ -1450,22 +1450,28 @@ bool App::strikeBall(float dirDeg, float speed, const glm::vec2& spin, float til
     const float rad = glm::radians(dirDeg);
     const glm::vec2 dir{std::cos(rad), std::sin(rad)};
 
-    // 严格限位：杆身近端塞不进母球与库边/其它球/袋口的缝隙时直接拒绝出杆。
+    // 严格限位：先自动抬杆/上移击点，仍塞不进时才拒绝出杆。
     const int cueIndex = mPhysics.cueIndex();
     if (cueIndex >= 0) {
         const glm::vec2 pos = mPhysics.balls()[cueIndex].p;
-        if (!cueFitsClearance(pos, dir, spin, mCuePull)) {
+        float adjustedPitch = 0.0f;
+        bool fits = false;
+        const glm::vec2 adjustedSpin =
+            solveCuePlacement(pos, dir, spin, mCuePull, tilt, adjustedPitch, fits);
+        if (!fits) {
             mCueBlocked = true;
-            mMessage = u8"球杆空间不足：母球后方缝隙太窄，请改变角度/加塞或抬高杆尾";
+            mMessage = u8"球杆空间不足：已尝试抬杆/调整击点，仍无法避开障碍";
             mCharging = false;
             mPower = 0.0f;
             mCuePull = 0.0f;
             return false;
         }
-    }
-    mCueBlocked = false;
-
-    if (!mPhysics.strikeCue(dir, speed, spin, tilt)) {
+        mCueBlocked = false;
+        if (!mPhysics.strikeCue(dir, speed, adjustedSpin,
+                                std::min(adjustedPitch, glm::radians(55.0f)))) {
+            return false;
+        }
+    } else if (!mPhysics.strikeCue(dir, speed, spin, tilt)) {
         return false;
     }
     if (mSfxReady) {
@@ -1851,7 +1857,7 @@ float App::cueClearancePitch(const glm::vec2& pos, const glm::vec2& dir, const g
 }
 
 bool App::cueFitsClearance(const glm::vec2& pos, const glm::vec2& dir, const glm::vec2& spin,
-                           float pull) const {
+                           float pull, float pitch) const {
     const float r = mTableConfig.ballRadius;
     const glm::vec2 lateral{-dir.y, dir.x};
     glm::vec2 spinOff = spin * (r * 0.8f);
@@ -1859,6 +1865,7 @@ bool App::cueFitsClearance(const glm::vec2& pos, const glm::vec2& dir, const glm
     if (spinOffLen > r * 0.8f && spinOffLen > 1e-6f) {
         spinOff *= (r * 0.8f) / spinOffLen;
     }
+    const float tipY = r + spinOff.y;
     const float depth = std::sqrt(std::max(
         0.0f, r * r - spinOff.x * spinOff.x - spinOff.y * spinOff.y));
     const glm::vec2 tip = pos + lateral * spinOff.x - dir * (depth + 0.02f + pull);
@@ -1869,8 +1876,15 @@ bool App::cueFitsClearance(const glm::vec2& pos, const glm::vec2& dir, const glm
 
     const float hx = mTableConfig.playLength * 0.5f;
     const float hz = mTableConfig.playWidth * 0.5f;
+    const float sinPitch = std::sin(std::max(0.0f, pitch));
+
+    // 杆身中心线在距杆尖 s 处的高度；近端低于台面/球顶/库顶即视为塞不进去。
+    auto shaftHeight = [&](float s) { return tipY + s * sinPitch; };
     if (std::fabs(tip.x) > hx + 1e-4f || std::fabs(tip.y) > hz + 1e-4f) {
-        return false;
+        // 杆尖可以越过库鼻，但必须已经高过库顶；否则就是戳进库边。
+        if (tipY - kShaftRadius < mTableConfig.cushionHeight + kGap) {
+            return false;
+        }
     }
 
     const std::vector<BallBody>& balls = mPhysics.balls();
@@ -1882,30 +1896,94 @@ bool App::cueFitsClearance(const glm::vec2& pos, const glm::vec2& dir, const glm
         const glm::vec2 rel = balls[i].p - tip;
         const float s = std::clamp(glm::dot(rel, axis), 0.0f, kNearLen);
         if (glm::length(rel - axis * s) < r + kShaftRadius + kGap) {
-            return false;
+            // 球在杆路侧面：必须从球顶上方通过。
+            if (shaftHeight(s) - kShaftRadius < 2.0f * r + kGap) {
+                return false;
+            }
         }
     }
 
-    // 近端杆身沿库边/袋口/袋牙逐点检查；只要会插进库鼻、袋喉或牙口就拒绝。
     constexpr int kSamples = 24;
     for (int i = 0; i <= kSamples; ++i) {
         const float s = kNearLen * static_cast<float>(i) / static_cast<float>(kSamples);
         const glm::vec2 p = tip + axis * s;
-        if (std::fabs(p.x) > hx - kShaftRadius || std::fabs(p.y) > hz - kShaftRadius) {
+        const float y = shaftHeight(s) - kShaftRadius;
+        if (y < 0.0f) {
             return false;
         }
+        // 库边/台面外沿：杆身必须高于库顶才能越过。
+        if (std::fabs(p.x) > hx - kShaftRadius || std::fabs(p.y) > hz - kShaftRadius) {
+            if (y < mTableConfig.cushionHeight + kGap) {
+                return false;
+            }
+        }
+        // 袋口/牙口：低杆会戳进袋喉或牙口。
         for (const PhysicsWorld::Pocket& pocket : mPhysics.pockets()) {
-            if (glm::length(p - pocket.center) < pocket.radius + kShaftRadius + kGap) {
+            if (glm::length(p - pocket.center) < pocket.radius + kShaftRadius + kGap &&
+                y < mTableConfig.cushionHeight + kGap) {
                 return false;
             }
         }
         for (const PhysicsWorld::Jaw& jaw : mPhysics.jaws()) {
-            if (glm::length(p - jaw.center) < jaw.radius + kShaftRadius + kGap) {
+            if (glm::length(p - jaw.center) < jaw.radius + kShaftRadius + kGap &&
+                y < mTableConfig.cushionHeight + kGap) {
                 return false;
             }
         }
     }
     return true;
+}
+
+glm::vec2 App::solveCuePlacement(const glm::vec2& pos, const glm::vec2& dir,
+                                 const glm::vec2& desiredSpin, float pull, float baseTilt,
+                                 float& outPitch, bool& outFit) const {
+    auto pitchFor = [&](const glm::vec2& spin) {
+        return std::max(cueClearancePitch(pos, dir, spin, pull), baseTilt);
+    };
+    const glm::vec2 desired = glm::length(desiredSpin) > 0.8f
+                                  ? desiredSpin * (0.8f / glm::length(desiredSpin))
+                                  : desiredSpin;
+    const float desiredPitch = pitchFor(desired);
+    if (cueFitsClearance(pos, dir, desired, pull, desiredPitch)) {
+        outPitch = desiredPitch;
+        outFit = true;
+        return desired;
+    }
+
+    // 先抬杆/上移击点，再尝试小幅左右移击点；选离用户输入最近的可放置解。
+    glm::vec2 best = desired;
+    float bestPitch = desiredPitch;
+    bool bestFit = false;
+    float bestScore = 1e9f;
+    const float yCandidates[] = {0.0f, 0.2f, 0.4f, 0.6f, 0.8f};
+    const float xCandidates[] = {0.0f, 0.3f, -0.3f, 0.6f, -0.6f};
+    for (float y : yCandidates) {
+        for (float x : xCandidates) {
+            glm::vec2 spin{x, y};
+            if (glm::length(spin) > 0.8f) {
+                spin *= 0.8f / glm::length(spin);
+            }
+            const float pitch = pitchFor(spin);
+            if (!cueFitsClearance(pos, dir, spin, pull, pitch)) {
+                continue;
+            }
+            const float score = std::fabs(spin.x - desired.x) * 2.0f +
+                                std::fabs(spin.y - desired.y) + pitch * 0.25f;
+            if (!bestFit || score < bestScore) {
+                best = spin;
+                bestPitch = pitch;
+                bestFit = true;
+                bestScore = score;
+            }
+        }
+    }
+    if (!bestFit) {
+        best = desired;
+        bestPitch = std::max(pitchFor(desired), 1.0471976f);  // 60°
+    }
+    outPitch = bestPitch;
+    outFit = bestFit;
+    return best;
 }
 
 void App::updateCuePose(float dt) {
@@ -1940,14 +2018,13 @@ void App::updateCuePose(float dt) {
         const float rad = glm::radians(mRemoteCueSmooth.dirDeg);
         const glm::vec2 dir{std::cos(rad), std::sin(rad)};
         const glm::vec2 spinSmooth{mRemoteCueSmooth.spinX, mRemoteCueSmooth.spinY};
-        // 观战杆与本地杆一样做库边/球避让，否则对手的杆会穿库边、穿球。
-        const float clearance = cueClearancePitch(pos, dir, spinSmooth, mRemoteCueSmooth.pull);
-        mCueBlocked = !cueFitsClearance(pos, dir, spinSmooth, mRemoteCueSmooth.pull);
-        if (mCueBlocked) {
-            mScene.setCueVisible(false);
-            return;
-        }
-        const float pitch = std::max(clearance, mRemoteCueSmooth.tilt);
+        // 自动避让：优先保留对手击点，必要时抬杆/上移击点；不隐藏球杆。
+        float pitch = 0.0f;
+        bool fits = false;
+        const glm::vec2 adjustedSpin =
+            solveCuePlacement(pos, dir, spinSmooth, mRemoteCueSmooth.pull,
+                              mRemoteCueSmooth.tilt, pitch, fits);
+        mCueBlocked = !fits;
         // 杆尾贴近本机镜头时同样缩短，避免戳进视锥。
         float cueLengthScale = 1.0f;
         {
@@ -1959,7 +2036,7 @@ void App::updateCuePose(float dt) {
             cueLengthScale = maxLen / kCueLength;
         }
         mScene.setCueVisible(true);
-        mScene.setCuePose(pos, dir, mRemoteCueSmooth.pull, spinSmooth, pitch, cueLengthScale);
+        mScene.setCuePose(pos, dir, mRemoteCueSmooth.pull, adjustedSpin, pitch, cueLengthScale);
         return;
     }
 
@@ -1971,12 +2048,13 @@ void App::updateCuePose(float dt) {
     const glm::vec2 pos = mPhysics.balls()[cue].p;
     const float rad = glm::radians(mShotDirDeg);
     const glm::vec2 dir{std::cos(rad), std::sin(rad)};
-    mCueBlocked = !cueFitsClearance(pos, dir, mSpin, mCuePull);
-    if (mCueBlocked) {
-        // 缝隙不足时不允许杆身插进去；等玩家换角度/加塞/抬杆再显示。
-        mScene.setCueVisible(false);
-        return;
-    }
+    float pitch = 0.0f;
+    bool fits = false;
+    const glm::vec2 adjustedSpin =
+        solveCuePlacement(pos, dir, mSpin, mCuePull, mCueTilt, pitch, fits);
+    mCueBlocked = !fits;
+    mCueClearancePitch = pitch;
+    // 即使极端贴库/贴球也显示球杆：自动抬杆/调击点，而不是让球杆消失。
     mScene.setCueVisible(true);
 
     // 杆尾贴近镜头时只缩短杆身（球杆本体始终可见）：让杆尾与眼睛保持约 0.6 m。
@@ -1990,13 +2068,8 @@ void App::updateCuePose(float dt) {
         cueLengthScale = maxLen / kCueLength;
     }
 
-    // 球杆避让：沿杆身向后（-dir）检查库边与其它球，必要时抬起杆尾，
-    // 保证杆身不穿过库边、也不穿过挡在杆路上的球（后斯诺翘杆尾）。
-    mCueClearancePitch = cueClearancePitch(pos, dir, mSpin, mCuePull);
-
-    // 实际俯仰取“避让角”和“用户扎杆角”的较大者；物理只使用用户扎杆角。
-    const float pitch = std::max(mCueClearancePitch, mCueTilt);
-    mScene.setCuePose(pos, dir, mCuePull, mSpin, pitch, cueLengthScale);
+    // 球杆避让：solveCuePlacement 已同时处理抬杆与击点上移；物理出杆会复用同一解。
+    mScene.setCuePose(pos, dir, mCuePull, adjustedSpin, pitch, cueLengthScale);
 }
 
 void App::rebuildScene(bool resetTurn) {
@@ -2254,7 +2327,7 @@ void App::drawScenePanel() {
     ImGui::Text(u8"后拉 %.0f mm   加塞 x=%.2f y=%.2f", mCuePull * 1000.0f, mSpin.x, mSpin.y);
     if (mCueBlocked) {
         ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f),
-                           u8"球杆空间不足：母球后方缝隙太窄，不能插入");
+                           u8"球杆空间不足：已自动抬杆/调整击点，仍无法完全避让");
     }
     ImGui::Text(u8"瞄准 %.0f°   辅助线 %s（房间 %s，H 临时反转）", mShotDirDeg,
                 (mAimAssistEnabled ^ mAimAssistOverride) ? u8"开" : u8"关",
